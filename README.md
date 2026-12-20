@@ -2,7 +2,7 @@
 
 **Work. Earn. Get Paid.**
 
-KaziSphere is a centralized Kenyan marketplace for online and offline jobs. Job creators fund the full job budget into escrow when they publish, job seekers apply and complete the work, and each worker is paid individually after approval. The platform also includes a KSH wallet, a Cash In / Cash Out funding marketplace run by approved Funding Providers, a shared credit economy, an Ad Manager for promoted jobs, a dispute system and a transaction Explorer.
+KaziSphere is a centralized Kenyan marketplace for online and offline jobs. Job creators fund the full job budget into escrow when they publish, job seekers apply and complete the work, and each worker is paid individually after approval. The platform also includes a KSH wallet, a Cash In / Cash Out funding marketplace run by approved Funding Providers, a shared credit economy, an Ad Manager for promoted jobs, a unified file upload system, a dispute system and a transaction Explorer.
 
 KaziSphere is **not** a blockchain platform. There are no smart contracts, crypto wallets, seed phrases or on-chain components. All money lives in a PostgreSQL double-entry ledger.
 
@@ -17,8 +17,15 @@ KaziSphere is **not** a blockchain platform. There are no smart contracts, crypt
 **Jobs and escrow**
 - Full job budget locked in escrow at publish
 - One independent escrow allocation per worker, each with its own state
-- Worker submissions with images, video, documents, links and audio
 - Creator approval or admin dispute resolution is the only way to release funds
+
+**Uploads (PDF/documents, images, video and audio)**
+- One unified upload and attachment system used everywhere: job creation, worker proof of work, disputes, Cash In / Cash Out proof, messages and profiles
+- Supports PDF and other common document formats, images, video and audio
+- Drag-and-drop, click and mobile file picker, multiple files, progress bars, pause, resume, retry, cancel and background uploads
+- In-app preview for every type: PDF viewer, image gallery, video player and audio player with waveform
+- Validation, duplicate detection, virus scanning and signed-URL access
+- Admin tools to view, download, delete, moderate and audit uploads
 
 **Wallet and credits**
 - KSH wallet with transfers by email or username
@@ -28,6 +35,7 @@ KaziSphere is **not** a blockchain platform. There are no smart contracts, crypt
 **Cash In / Cash Out**
 - Deposit and withdraw through approved Funding Providers
 - Every transaction passes through escrow, and the provider approves release
+- Proof of payment can be uploaded as an image or PDF
 - Providers manage their cash-in and cash-out rates, plus FloatLink, M-Pesa and bank details
 - Providers apply from the Cash In / Cash Out page (KSH 5,000 fee + KSH 5,000 collateral)
 
@@ -35,13 +43,49 @@ KaziSphere is **not** a blockchain platform. There are no smart contracts, crypt
 - Credit-budgeted campaigns priced per 1,000 impressions (KSh 200)
 - Fair rotation, automatic expiry, unused-credit refunds, extensions and analytics
 
-**Audio**
-- Upload and in-app playback of MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WEBM audio and AIFF
-- Waveform seeking, speed 0.5x to 2x, metadata, virus scanning and admin moderation
-
 **Admin**
 - Provider approval, disputes, fraud alerts, KSH supply and burn, credit dashboard
 - Admin-only Revenue page with a per-source breakdown and transfers into the admin wallet
+
+## Supported Upload Types
+
+| Type | Formats (configurable allow-list) |
+| --- | --- |
+| PDF and documents | PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, ODT, RTF, TXT, CSV |
+| Images | JPG, PNG, WEBP, GIF, HEIC |
+| Video | MP4, MOV, WEBM, AVI, MKV, 3GP |
+| Audio | MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WEBM audio, AIFF |
+
+**Where uploads are used**
+
+| Area | Who uploads | What |
+| --- | --- | --- |
+| Create / edit job | Job creator | Job image, instructions, training material, voice briefs, reference files |
+| Work submission | Worker | Deliverables and proof of work of any supported type |
+| Disputes | Creator, worker | Evidence files |
+| Cash In / Cash Out | User, provider | Payment proof and receipts (image or PDF) |
+| Messages | Participants | Attachments of any supported type |
+| Profile | User | Photo and portfolio files |
+
+**Upload behaviour**
+- Resumable uploads (tus) with pause, resume, retry and cancel
+- MIME-type verification by file content, not just extension
+- Per-type maximum size limits, configurable by admin
+- Duplicate detection by file hash
+- Virus and malware scanning before a file becomes available
+- Permission-based access through short-lived signed URLs
+
+**Metadata and previews**
+- All files: name, type, size, upload date, uploaded by
+- Images: dimensions, optimized thumbnails (Sharp)
+- Video: duration, resolution, poster frame
+- Audio: duration, bitrate, sample rate, format, interactive waveform
+- PDF: page count and in-app viewer
+
+**Players and viewers**
+- Audio player: play, pause, stop, replay, seek bar, clickable waveform, current time and duration, buffer indicator, speed 0.5x to 2x, volume and mute, download, keyboard accessibility and mobile-friendly controls
+- Video player with the same core controls and full-screen support
+- Image viewer with zoom and gallery navigation
 
 ## Fees and Constants
 
@@ -99,10 +143,11 @@ All of this runs inside single database transactions with row locking and idempo
 | Workflows | Temporal, XState |
 | Real time | Socket.IO |
 | Search | Meilisearch, Qdrant |
-| Files | Uppy, tus-js-client, React Dropzone, Dropzone.js, FilePond, MinIO, Sharp |
-| Audio | WaveSurfer.js, Peaks.js, Howler.js, Media Session API, music-metadata-browser, FFmpeg.wasm |
+| Uploads | Uppy, tus-js-client, React Dropzone, Dropzone.js, FilePond, file-type, mime-types, MinIO (S3-compatible) |
+| Media processing | Sharp (images), FFmpeg (video and audio), pdf.js (PDF preview) |
+| Players | WaveSurfer.js, Peaks.js, Howler.js, HTML5 media APIs, Media Session API, music-metadata-browser |
 | Money math | Decimal.js, Dinero.js |
-| Security | Argon2, JOSE, Helmet, CORS, CSRF protection, rate limiting |
+| Security | Argon2, JOSE, Helmet, CORS, CSRF protection, rate limiting, ClamAV (virus scanning) |
 | Email | Nodemailer |
 | Logging and tests | Pino, Winston, Vitest, Playwright |
 
@@ -112,6 +157,7 @@ All of this runs inside single database transactions with row locking and idempo
 - **Separate ledger accounts** for user wallets, admin wallet, job escrow, funding escrow, provider collateral, provider commission, provider float, platform revenue (by source), treasury, supply reserve and the credit pool. They are never mixed.
 - **Privileged operations are backend-only:** release escrow, change supply, burn KSH, approve providers, resolve disputes, move revenue.
 - **Workflows are idempotent and retry-safe** (Temporal), with scheduled work on BullMQ.
+- **One storage architecture for all files.** PDFs, images, video and audio share the same upload pipeline, MinIO buckets, metadata table and attachment UI.
 - **No payment APIs.** FloatLink, M-Pesa and bank details are display and instruction fields, and providers settle manually.
 
 The stack flows as: Next.js web app → Fastify API (with Socket.IO for live updates) → PostgreSQL, Redis/BullMQ, Kafka and Temporal, with MinIO for files and Meilisearch/Qdrant for search.
@@ -133,7 +179,7 @@ pnpm prisma db seed
 pnpm dev
 ```
 
-The seed script should create the KSH supply record (maximum KSH 1,000,000,000,000), ledger accounts, job categories, default fee settings and an admin user.
+The seed script should create the KSH supply record (maximum KSH 1,000,000,000,000), ledger accounts, job categories, default fee settings, upload type allow-lists and an admin user.
 
 ## Environment Variables
 
@@ -172,6 +218,19 @@ SMTP_USER=
 SMTP_PASS=
 EMAIL_FROM=no-reply@kazisphere.example
 
+# Uploads (all admin-configurable)
+UPLOAD_ALLOWED_DOCUMENTS=pdf,doc,docx,xls,xlsx,ppt,pptx,odt,rtf,txt,csv
+UPLOAD_ALLOWED_IMAGES=jpg,jpeg,png,webp,gif,heic
+UPLOAD_ALLOWED_VIDEO=mp4,mov,webm,avi,mkv,3gp
+UPLOAD_ALLOWED_AUDIO=mp3,wav,m4a,aac,ogg,opus,flac,webm,aiff
+MAX_DOCUMENT_UPLOAD_MB=50
+MAX_IMAGE_UPLOAD_MB=20
+MAX_VIDEO_UPLOAD_MB=500
+MAX_AUDIO_UPLOAD_MB=100
+VIRUS_SCAN_ENABLED=true
+CLAMAV_HOST=localhost
+CLAMAV_PORT=3310
+
 # Platform configuration (admin-configurable)
 JOB_POSTING_FEE_PERCENT=2
 JOB_COMPLETION_FEE_PERCENT=5
@@ -184,7 +243,6 @@ FREE_MONTHLY_CREDITS=10
 AD_CREDITS_PER_1000_IMPRESSIONS=40
 PROVIDER_APPLICATION_FEE_KSH=5000
 PROVIDER_COLLATERAL_KSH=5000
-MAX_AUDIO_UPLOAD_MB=100
 ```
 
 Never commit real secrets. Never expose MinIO credentials to the frontend; use signed URLs.
@@ -199,22 +257,25 @@ kazisphere/
   packages/
     ledger/       # double-entry ledger, Decimal.js helpers
     workflows/    # Temporal workflows
+    uploads/      # upload pipeline, validation, scanning, media processing
     shared/       # Zod schemas, types, constants
   prisma/
     schema.prisma
     seed.ts
   docker-compose.yml
   .env.example
+  LICENSE
+  README.md
 ```
 
 ## Roles and Permissions
 
 | Role | Highlights |
 | --- | --- |
-| JOB_SEEKER | Search, apply (1 credit), submit work and audio, receive KSH |
-| JOB_CREATOR | Post jobs, fund escrow, accept workers, approve or dispute, run ad campaigns |
+| JOB_SEEKER | Search, apply (1 credit), upload proof of work of any supported type, receive KSH |
+| JOB_CREATOR | Post jobs with attachments, fund escrow, accept workers, approve or dispute, run ad campaigns |
 | FUNDING_PROVIDER | Set and publish rates, manage payment details and collateral, approve Cash In / Cash Out, earn 1% commission |
-| ADMIN | Approve providers, resolve disputes, manage supply, credits, moderation and revenue |
+| ADMIN | Approve providers, resolve disputes, manage supply, credits, upload moderation and revenue |
 
 A user can hold several roles. The Revenue page and revenue APIs are admin-only, enforced in the UI, the API and the database layer. Approved providers see "Approved Funding Provider" and the Provider Dashboard instead of the "Become a Funding Provider" button.
 
@@ -230,10 +291,10 @@ A user can hold several roles. The Revenue page and revenue APIs are admin-only,
 | Escrow and disputes | `/api/escrow`, `/api/disputes` |
 | Funding | `/api/funding/providers`, `/api/funding/cash-in`, `/api/funding/cash-out` |
 | Providers | `/api/providers`, `/:id/rates`, `/:id/payment-details`, `/:id/collateral` |
-| Uploads | `/api/uploads` (tus resumable + signed URLs) |
+| Uploads | `/api/uploads` (tus resumable, signed URLs), `/api/uploads/:id` (metadata, stream, download, delete) |
 | Messaging, notifications | `/api/messages`, `/api/notifications` |
 | Explorer | `/api/explorer` |
-| Admin only | `/api/revenue`, `/api/admin` |
+| Admin only | `/api/revenue`, `/api/admin` (including upload moderation and storage usage) |
 
 `/api/funding/providers` is readable by every registered user but returns only admin-approved, active providers.
 
@@ -244,9 +305,9 @@ A user can hold several roles. The Revenue page and revenue APIs are admin-only,
 - Zod validation on every input; rate limiting on auth, transfers, credits and uploads
 - Idempotency keys on every financial operation to prevent double payments and replays
 - Row locking and atomic transactions with automatic rollback
-- File validation (MIME verification, size limits, duplicate detection), virus scanning and signed URLs
-- Audit logs for every privileged operation
-- Fraud monitoring: multiple accounts, fake jobs, repeated disputes, suspicious providers, credit farming, fake ad impressions
+- Uploads: content-based MIME verification, per-type size limits, integrity checks, hash-based duplicate detection, virus and malware scanning, and signed URLs scoped to permitted users
+- Audit logs for every privileged operation, including upload deletions and moderation
+- Fraud monitoring: multiple accounts, fake jobs, repeated disputes, suspicious providers, credit farming, fake ad impressions and reused payment proofs
 
 ## Testing
 
@@ -267,12 +328,49 @@ Priority test cases for the financial core:
 - Supply never exceeds KSH 1 trillion, and balances never go negative
 - Revenue endpoints reject non-admin users
 
+Priority test cases for uploads:
+
+- Each supported document, image, video and audio format uploads, previews and downloads correctly
+- Files with a mismatched extension and MIME type are rejected
+- Oversized files, duplicates and infected files are rejected
+- Interrupted uploads resume and failed uploads retry
+- Users can only access files they have permission to view
+
 ## Contributing
 
 1. Create a feature branch from `main`.
 2. Keep all money logic in the backend and covered by tests.
 3. Use Decimal.js or Dinero.js for every calculation, never floating-point math for KSH or credits.
-4. Open a pull request describing the ledger entries affected and any new fee types.
+4. Route every new file type or attachment feature through the shared upload pipeline.
+5. Open a pull request describing the ledger entries affected and any new fee types.
+
+By contributing, you agree that your contributions are licensed under the MIT License below.
 
 ## License
+
+This project is licensed under the MIT License.
+
+```
+MIT License
+
+Copyright (c) 2026 KaziSphere
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
