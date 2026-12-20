@@ -1,0 +1,8 @@
+{
+  "name": "Kazisphere ",
+  "description": "KaziSphere AI is an AI-powered digital job marketplace connecting employers, businesses, and skilled workers. It enables job creation, secure escrow payments, worker applications, task management, and digital income opportunities through a trusted platform for the future of work.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

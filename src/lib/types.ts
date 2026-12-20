@@ -1,0 +1,442 @@
+export type UserRole = 'JOB_SEEKER' | 'JOB_CREATOR' | 'FUNDING_PROVIDER' | 'ADMIN';
+export type ProviderStatus = 'NONE' | 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
+export type WorkMode = 'ONLINE' | 'OFFLINE' | 'SOCIAL_MEDIA';
+export type JobStatus = 'DRAFT' | 'PUBLISHED' | 'PAUSED' | 'CLOSED' | 'CANCELLED';
+export type AllocationStatus =
+  | 'AVAILABLE'
+  | 'RESERVED'
+  | 'ASSIGNED'
+  | 'ACTIVE'
+  | 'SUBMITTED'
+  | 'AWAITING_APPROVAL'
+  | 'APPROVED'
+  | 'DISPUTED'
+  | 'RELEASED'
+  | 'REFUNDED'
+  | 'CANCELLED';
+
+export type FeeType =
+  | 'JOB_POSTING_FEE'
+  | 'JOB_COMPLETION_FEE'
+  | 'WALLET_TRANSFER_FEE'
+  | 'FUNDING_PLATFORM_FEE'
+  | 'PROVIDER_APPLICATION_FEE'
+  | 'CREDIT_SALES'
+  | 'AD_REVENUE';
+
+export type CreditTxType =
+  | 'NEW_ACCOUNT_CREDIT'
+  | 'FREE_MONTHLY_CREDIT'
+  | 'CREDIT_PURCHASE'
+  | 'JOB_APPLICATION_DEDUCTION'
+  | 'JOB_POSTING_DEDUCTION'
+  | 'AD_CAMPAIGN_FUNDING'
+  | 'AD_IMPRESSION_DEDUCTION'
+  | 'AD_CREDIT_REFUND'
+  | 'CAMPAIGN_EXTENSION'
+  | 'PLATFORM_RETURN';
+
+export interface UnifiedAttachment {
+  id: string;
+  name: string;
+  kind: 'AUDIO' | 'IMAGE' | 'PDF' | 'VIDEO' | 'DOCUMENT';
+  mimeType: string;
+  sizeBytes: number;
+  format: string;
+  durationSec?: number;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  dataUrl?: string; // Stored for small files (< 320 KB) for instant in-app playback/preview
+  waveform?: number[]; // Normalized 0..1 bar amplitudes
+}
+
+export interface UserAccount {
+  uid: string;
+  email: string;
+  fullName: string;
+  username: string;
+  roles: UserRole[];
+  providerStatus: ProviderStatus;
+  kshBalance: number;
+  lockedKsh: number;
+  jobEscrowTotal: number;
+  fundingEscrowTotal: number;
+  totalEarningsGross: number;
+  totalFeesPaid: number;
+  totalEarningsNet: number;
+  totalSpent: number;
+  jobsCompleted: number;
+  jobsCreated: number;
+  jobsApplied: number;
+  jobsAccepted: number;
+  rating: number;
+  bio: string;
+  skills: string[];
+  experience: string;
+  portfolioUrl: string;
+  photoUrl: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreditWallet {
+  userId: string;
+  availableCredits: number;
+  adLockedCredits: number;
+  totalReceived: number;
+  totalPurchased: number;
+  totalUsed: number;
+  totalUsedApplications: number;
+  totalUsedPosting: number;
+  totalUsedAds: number;
+  lastMonthlyGrantMonth: string;
+  updatedAt: string;
+}
+
+export interface CreditTransaction {
+  id: string;
+  userId: string;
+  transactionType: CreditTxType;
+  amount: number;
+  valueKsh: number;
+  status: 'COMPLETED' | 'PENDING' | 'FAILED';
+  reference: string;
+  createdAt: string;
+}
+
+export interface Job {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  title: string;
+  category: string;
+  subcategory: string;
+  workMode: WorkMode;
+  description: string;
+  instructions: string;
+  requiredSkills: string[];
+  location: string;
+  paymentPerWorker: number;
+  workersRequired: number;
+  acceptedCount: number;
+  completedCount: number;
+  remainingPositions: number;
+  totalEscrow: number;
+  remainingEscrow: number;
+  postingFee: number;
+  deadline: string;
+  applicationDeadline: string;
+  requirements: string;
+  evidenceRequirements: string;
+  imageUrl: string;
+  attachments: UnifiedAttachment[];
+  status: JobStatus;
+  isPromoted: boolean;
+  promotionScore: number;
+  promotionExpiry: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobEscrow {
+  id: string;
+  jobId: string;
+  creatorId: string;
+  totalAmount: number;
+  assignedAmount: number;
+  unassignedAmount: number;
+  releasedAmount: number;
+  disputedAmount: number;
+  refundedAmount: number;
+  postingFee: number;
+  status: 'FUNDED' | 'PARTIAL' | 'RELEASED' | 'REFUNDED' | 'CANCELLED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobEscrowAllocation {
+  id: string;
+  escrowId: string;
+  jobId: string;
+  jobTitle: string;
+  creatorId: string;
+  workerId: string;
+  workerName: string;
+  slotIndex: number;
+  grossAmount: number;
+  platformFee: number;
+  netAmount: number;
+  status: AllocationStatus;
+  assignedAt: string;
+  submittedAt: string;
+  approvedAt: string;
+  releasedAt: string;
+  updatedAt: string;
+}
+
+export interface JobApplication {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  creatorId: string;
+  applicantId: string;
+  applicantName: string;
+  coverNote: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  allocationId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobDeliverable {
+  id: string;
+  jobId: string;
+  allocationId: string;
+  creatorId: string;
+  workerId: string;
+  workerName: string;
+  description: string;
+  links: string;
+  attachments: UnifiedAttachment[];
+  status: 'SUBMITTED' | 'AWAITING_APPROVAL' | 'APPROVED' | 'DISPUTED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  ownerId: string;
+  counterpartyId: string;
+  counterpartyName: string;
+  type: string;
+  amount: number;
+  fee: number;
+  feeType: string;
+  netAmount: number;
+  direction: 'CREDIT' | 'DEBIT';
+  reference: string;
+  description: string;
+  status: 'COMPLETED' | 'PENDING' | 'LOCKED' | 'RELEASED' | 'REFUNDED' | 'REJECTED';
+  createdAt: string;
+}
+
+export interface FundingProvider {
+  id: string;
+  userId: string;
+  businessName: string;
+  cashInRate: number;
+  cashOutRate: number;
+  dailyLimit: number;
+  capacity: number;
+  availability: 'AVAILABLE' | 'BUSY' | 'OFFLINE';
+  rating: number;
+  successRate: number;
+  completedCount: number;
+  collateralLocked: number;
+  collateralAvailable: number;
+  collateralReserved?: number;
+  floatKsh: number;
+  floatLinkBalance: number;
+  commissionTotal: number;
+  commissionAvailable: number;
+  commissionWithdrawn: number;
+  floatLinkEmail: string;
+  floatLinkAccountName: string;
+  mpesaPhone: string;
+  bankName: string;
+  bankAccountName: string;
+  bankAccountNumber: string;
+  bankBranch: string;
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'INACTIVE';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderApplication {
+  id: string;
+  userId: string;
+  applicantName: string;
+  applicantEmail: string;
+  businessName: string;
+  proposedCashInRate: number;
+  proposedCashOutRate: number;
+  dailyLimit: number;
+  floatLinkEmail: string;
+  floatLinkAccountName: string;
+  mpesaPhone: string;
+  bankName: string;
+  bankAccountName: string;
+  bankAccountNumber: string;
+  bankBranch: string;
+  applicationFee: number;
+  collateralAmount: number;
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CashTransaction {
+  id: string;
+  type: 'CASH_IN' | 'CASH_OUT';
+  userId: string;
+  userName: string;
+  providerId: string;
+  providerOwnerId: string;
+  providerName: string;
+  amount: number;
+  totalFee: number;
+  platformFee: number;
+  providerCommission: number;
+  netAmount: number;
+  reservedAmount?: number;
+  floatLinkEmail: string;
+  proofName: string;
+  referenceCode: string;
+  status: 'WAITING_PROVIDER' | 'COMPLETED' | 'REJECTED' | 'CANCELLED' | 'DISPUTED' | 'EXPIRED';
+  reason: string;
+  approvedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdCampaign {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  employerId: string;
+  employerName: string;
+  targetAudience: string;
+  budgetCredits: number;
+  spentCredits: number;
+  remainingCredits: number;
+  impressionsTarget: number;
+  impressionsReceived: number;
+  clicks: number;
+  applications: number;
+  durationDays: number;
+  startDate: string;
+  expiryDate: string;
+  refundedCredits: number;
+  status: 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'PAUSED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Dispute {
+  id: string;
+  scope: 'JOB' | 'CASH';
+  targetId: string;
+  jobId: string;
+  openedBy: string;
+  openedByName: string;
+  creatorId: string;
+  workerId: string;
+  providerOwnerId: string;
+  amount: number;
+  reason: string;
+  resolutionNote: string;
+  resolutionType: 'NONE' | 'RELEASE_TO_WORKER' | 'REFUND_CREATOR' | 'PARTIAL_SETTLE' | 'RELEASE_CASH' | 'REFUND_CASH';
+  status: 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  participants: string[];
+  senderId: string;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  title: string;
+  body: string;
+  category: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface ExplorerRecord {
+  id: string;
+  txId: string;
+  type: string;
+  reference: string;
+  senderLabel: string;
+  recipientLabel: string;
+  amount: number;
+  fee: number;
+  feeType: string;
+  currency: 'KSH' | 'CREDITS';
+  status: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface RevenueTransaction {
+  id: string;
+  feeType: FeeType;
+  amountKsh: number;
+  creditsCount: number;
+  reference: string;
+  sourceUserId: string;
+  withdrawn: boolean;
+  createdAt: string;
+}
+
+export interface SupplyRecord {
+  id: string;
+  action: 'SUPPLY_RELEASE' | 'KSH_BURN' | 'REVENUE_WITHDRAWAL';
+  amount: number;
+  previousSupply: number;
+  newSupply: number;
+  reason: string;
+  adminId: string;
+  createdAt: string;
+}
+
+export interface PlatformPublicState {
+  maxSupply: number;
+  currentSupply: number;
+  circulatingSupply: number;
+  lockedSupply: number;
+  escrowSupply: number;
+  treasurySupply: number;
+  reserveSupply: number;
+  burnedSupply: number;
+  totalCreditsIssued: number;
+  totalCreditsPurchased: number;
+  totalCreditsUsedApplications: number;
+  totalCreditsUsedPosting: number;
+  totalCreditsUsedAds: number;
+  totalCreditsReturned: number;
+  updatedAt: string;
+}
+
+export type AppRoute =
+  | 'home'
+  | 'dashboard'
+  | 'jobs'
+  | 'promoted'
+  | 'create-job'
+  | 'my-applications'
+  | 'my-jobs'
+  | 'escrow'
+  | 'cash'
+  | 'provider-dashboard'
+  | 'wallet'
+  | 'credits'
+  | 'ads'
+  | 'messages'
+  | 'notifications'
+  | 'profile'
+  | 'explorer'
+  | 'revenue'
+  | 'admin';

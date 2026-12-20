@@ -1,0 +1,843 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Primitive Helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(k) {
+      return k is string && k.size() > 2 && k.size() <= 200 && k.matches('^[a-z0-9_.+\\-]+@[a-z0-9.\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'mudigoomondi@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function nonNegNum(v) {
+      return (v is int || v is float) && v >= 0;
+    }
+
+    function posNum(v) {
+      return (v is int || v is float) && v > 0;
+    }
+
+    function validStr(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function validReqStr(v, maxLen) {
+      return v is string && v.size() > 0 && v.size() <= maxLen;
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidUser(d) {
+      return d.keys().hasAll(['uid', 'email', 'fullName', 'username', 'roles', 'providerStatus', 'kshBalance', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'uid', 'email', 'fullName', 'username', 'roles', 'providerStatus',
+          'kshBalance', 'lockedKsh', 'jobEscrowTotal', 'fundingEscrowTotal',
+          'totalEarningsGross', 'totalFeesPaid', 'totalEarningsNet', 'totalSpent',
+          'jobsCompleted', 'jobsCreated', 'jobsApplied', 'jobsAccepted', 'rating',
+          'bio', 'skills', 'experience', 'portfolioUrl', 'photoUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.uid)
+        && validReqStr(d.email, 160)
+        && validReqStr(d.fullName, 120)
+        && validReqStr(d.username, 48)
+        && d.roles is list && d.roles.size() >= 1 && d.roles.size() <= 5
+        && d.providerStatus in ['NONE', 'PENDING_REVIEW', 'APPROVED', 'REJECTED']
+        && nonNegNum(d.kshBalance) && d.kshBalance <= 1000000000000
+        && (!('lockedKsh' in d) || nonNegNum(d.lockedKsh))
+        && (!('jobEscrowTotal' in d) || nonNegNum(d.jobEscrowTotal))
+        && (!('fundingEscrowTotal' in d) || nonNegNum(d.fundingEscrowTotal))
+        && (!('totalEarningsGross' in d) || nonNegNum(d.totalEarningsGross))
+        && (!('totalFeesPaid' in d) || nonNegNum(d.totalFeesPaid))
+        && (!('totalEarningsNet' in d) || nonNegNum(d.totalEarningsNet))
+        && (!('totalSpent' in d) || nonNegNum(d.totalSpent))
+        && (!('jobsCompleted' in d) || nonNegNum(d.jobsCompleted))
+        && (!('jobsCreated' in d) || nonNegNum(d.jobsCreated))
+        && (!('jobsApplied' in d) || nonNegNum(d.jobsApplied))
+        && (!('jobsAccepted' in d) || nonNegNum(d.jobsAccepted))
+        && (!('rating' in d) || ((d.rating is int || d.rating is float) && d.rating >= 0 && d.rating <= 5))
+        && (!('bio' in d) || validStr(d.bio, 1000))
+        && (!('skills' in d) || (d.skills is list && d.skills.size() <= 20))
+        && (!('experience' in d) || validStr(d.experience, 1000))
+        && (!('portfolioUrl' in d) || validStr(d.portfolioUrl, 300))
+        && (!('photoUrl' in d) || validStr(d.photoUrl, 300))
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidDirectoryEntry(d) {
+      return d.keys().hasAll(['uid', 'username', 'fullName'])
+        && d.keys().hasOnly(['uid', 'username', 'fullName'])
+        && isValidId(d.uid)
+        && validReqStr(d.username, 48)
+        && validReqStr(d.fullName, 120);
+    }
+
+    function isValidCreditWallet(d) {
+      return d.keys().hasAll(['userId', 'availableCredits', 'adLockedCredits', 'totalReceived', 'totalPurchased', 'totalUsed', 'updatedAt'])
+        && d.keys().hasOnly([
+          'userId', 'availableCredits', 'adLockedCredits', 'totalReceived', 'totalPurchased',
+          'totalUsed', 'totalUsedApplications', 'totalUsedPosting', 'totalUsedAds',
+          'lastMonthlyGrantMonth', 'updatedAt'
+        ])
+        && isValidId(d.userId)
+        && nonNegNum(d.availableCredits)
+        && nonNegNum(d.adLockedCredits)
+        && nonNegNum(d.totalReceived)
+        && nonNegNum(d.totalPurchased)
+        && nonNegNum(d.totalUsed)
+        && (!('totalUsedApplications' in d) || nonNegNum(d.totalUsedApplications))
+        && (!('totalUsedPosting' in d) || nonNegNum(d.totalUsedPosting))
+        && (!('totalUsedAds' in d) || nonNegNum(d.totalUsedAds))
+        && (!('lastMonthlyGrantMonth' in d) || validStr(d.lastMonthlyGrantMonth, 16))
+        && d.updatedAt is string;
+    }
+
+    function isValidCreditTx(d) {
+      return d.keys().hasAll(['userId', 'transactionType', 'amount', 'valueKsh', 'status', 'reference', 'createdAt'])
+        && d.keys().hasOnly(['userId', 'transactionType', 'amount', 'valueKsh', 'status', 'reference', 'createdAt'])
+        && isValidId(d.userId)
+        && d.transactionType in [
+          'NEW_ACCOUNT_CREDIT', 'FREE_MONTHLY_CREDIT', 'CREDIT_PURCHASE',
+          'JOB_APPLICATION_DEDUCTION', 'JOB_POSTING_DEDUCTION', 'AD_CAMPAIGN_FUNDING',
+          'AD_IMPRESSION_DEDUCTION', 'AD_CREDIT_REFUND', 'CAMPAIGN_EXTENSION', 'PLATFORM_RETURN'
+        ]
+        && (d.amount is int || d.amount is float)
+        && (d.valueKsh is int || d.valueKsh is float)
+        && d.status in ['COMPLETED', 'PENDING', 'FAILED']
+        && validReqStr(d.reference, 160)
+        && d.createdAt is string;
+    }
+
+    function isValidJob(d) {
+      return d.keys().hasAll([
+        'creatorId', 'title', 'category', 'workMode', 'paymentPerWorker',
+        'workersRequired', 'totalEscrow', 'remainingEscrow', 'postingFee',
+        'status', 'createdAt', 'updatedAt'
+      ])
+      && d.keys().hasOnly([
+        'creatorId', 'creatorName', 'title', 'category', 'subcategory', 'workMode',
+        'description', 'instructions', 'requiredSkills', 'location',
+        'paymentPerWorker', 'workersRequired', 'acceptedCount', 'completedCount', 'remainingPositions',
+        'totalEscrow', 'remainingEscrow', 'postingFee', 'deadline', 'applicationDeadline',
+        'requirements', 'evidenceRequirements', 'imageUrl', 'attachments',
+        'status', 'isPromoted', 'promotionScore', 'promotionExpiry', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(d.creatorId)
+      && validReqStr(d.title, 140)
+      && validReqStr(d.category, 80)
+      && (!('subcategory' in d) || validStr(d.subcategory, 80))
+      && (!('creatorName' in d) || validStr(d.creatorName, 120))
+      && d.workMode in ['ONLINE', 'OFFLINE', 'SOCIAL_MEDIA']
+      && (!('description' in d) || validStr(d.description, 4000))
+      && (!('instructions' in d) || validStr(d.instructions, 3000))
+      && (!('requiredSkills' in d) || (d.requiredSkills is list && d.requiredSkills.size() <= 15))
+      && (!('location' in d) || validStr(d.location, 100))
+      && posNum(d.paymentPerWorker)
+      && posNum(d.workersRequired) && d.workersRequired <= 1000
+      && (!('acceptedCount' in d) || nonNegNum(d.acceptedCount))
+      && (!('completedCount' in d) || nonNegNum(d.completedCount))
+      && (!('remainingPositions' in d) || nonNegNum(d.remainingPositions))
+      && nonNegNum(d.totalEscrow)
+      && nonNegNum(d.remainingEscrow)
+      && nonNegNum(d.postingFee)
+      && (!('deadline' in d) || validStr(d.deadline, 40))
+      && (!('applicationDeadline' in d) || validStr(d.applicationDeadline, 40))
+      && (!('requirements' in d) || validStr(d.requirements, 1500))
+      && (!('evidenceRequirements' in d) || validStr(d.evidenceRequirements, 1500))
+      && (!('imageUrl' in d) || validStr(d.imageUrl, 400))
+      && (!('attachments' in d) || (d.attachments is list && d.attachments.size() <= 10))
+      && d.status in ['DRAFT', 'PUBLISHED', 'PAUSED', 'CLOSED', 'CANCELLED']
+      && (!('isPromoted' in d) || d.isPromoted is bool)
+      && (!('promotionScore' in d) || nonNegNum(d.promotionScore))
+      && (!('promotionExpiry' in d) || validStr(d.promotionExpiry, 40))
+      && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidJobEscrow(d) {
+      return d.keys().hasAll(['jobId', 'creatorId', 'totalAmount', 'assignedAmount', 'unassignedAmount', 'releasedAmount', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'jobId', 'creatorId', 'totalAmount', 'assignedAmount', 'unassignedAmount',
+          'releasedAmount', 'disputedAmount', 'refundedAmount', 'postingFee', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.jobId)
+        && isValidId(d.creatorId)
+        && nonNegNum(d.totalAmount)
+        && nonNegNum(d.assignedAmount)
+        && nonNegNum(d.unassignedAmount)
+        && nonNegNum(d.releasedAmount)
+        && (!('disputedAmount' in d) || nonNegNum(d.disputedAmount))
+        && (!('refundedAmount' in d) || nonNegNum(d.refundedAmount))
+        && (!('postingFee' in d) || nonNegNum(d.postingFee))
+        && d.status in ['FUNDED', 'PARTIAL', 'RELEASED', 'REFUNDED', 'CANCELLED']
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidAllocation(d) {
+      return d.keys().hasAll(['escrowId', 'jobId', 'creatorId', 'slotIndex', 'grossAmount', 'platformFee', 'netAmount', 'status', 'updatedAt'])
+        && d.keys().hasOnly([
+          'escrowId', 'jobId', 'jobTitle', 'creatorId', 'workerId', 'workerName',
+          'slotIndex', 'grossAmount', 'platformFee', 'netAmount', 'status',
+          'assignedAt', 'submittedAt', 'approvedAt', 'releasedAt', 'updatedAt'
+        ])
+        && isValidId(d.escrowId)
+        && isValidId(d.jobId)
+        && isValidId(d.creatorId)
+        && (!('jobTitle' in d) || validStr(d.jobTitle, 140))
+        && (!('workerId' in d) || validStr(d.workerId, 128))
+        && (!('workerName' in d) || validStr(d.workerName, 120))
+        && posNum(d.slotIndex)
+        && nonNegNum(d.grossAmount)
+        && nonNegNum(d.platformFee)
+        && nonNegNum(d.netAmount)
+        && d.status in ['AVAILABLE', 'RESERVED', 'ASSIGNED', 'ACTIVE', 'SUBMITTED', 'AWAITING_APPROVAL', 'APPROVED', 'DISPUTED', 'RELEASED', 'REFUNDED', 'CANCELLED']
+        && (!('assignedAt' in d) || validStr(d.assignedAt, 40))
+        && (!('submittedAt' in d) || validStr(d.submittedAt, 40))
+        && (!('approvedAt' in d) || validStr(d.approvedAt, 40))
+        && (!('releasedAt' in d) || validStr(d.releasedAt, 40))
+        && d.updatedAt is string;
+    }
+
+    function isValidApplication(d) {
+      return d.keys().hasAll(['jobId', 'creatorId', 'applicantId', 'applicantName', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['jobId', 'jobTitle', 'creatorId', 'applicantId', 'applicantName', 'coverNote', 'status', 'allocationId', 'createdAt', 'updatedAt'])
+        && isValidId(d.jobId)
+        && isValidId(d.creatorId)
+        && isValidId(d.applicantId)
+        && (!('jobTitle' in d) || validStr(d.jobTitle, 140))
+        && validReqStr(d.applicantName, 120)
+        && (!('coverNote' in d) || validStr(d.coverNote, 1500))
+        && d.status in ['PENDING', 'ACCEPTED', 'REJECTED']
+        && (!('allocationId' in d) || validStr(d.allocationId, 128))
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidDeliverable(d) {
+      return d.keys().hasAll(['jobId', 'allocationId', 'creatorId', 'workerId', 'description', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['jobId', 'allocationId', 'creatorId', 'workerId', 'workerName', 'description', 'links', 'attachments', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.jobId)
+        && isValidId(d.allocationId)
+        && isValidId(d.creatorId)
+        && isValidId(d.workerId)
+        && (!('workerName' in d) || validStr(d.workerName, 120))
+        && validReqStr(d.description, 2500)
+        && (!('links' in d) || validStr(d.links, 1000))
+        && (!('attachments' in d) || (d.attachments is list && d.attachments.size() <= 10))
+        && d.status in ['SUBMITTED', 'AWAITING_APPROVAL', 'APPROVED', 'DISPUTED']
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidWalletTx(d) {
+      return d.keys().hasAll(['ownerId', 'type', 'amount', 'fee', 'netAmount', 'direction', 'reference', 'status', 'createdAt'])
+        && d.keys().hasOnly([
+          'ownerId', 'counterpartyId', 'counterpartyName', 'type', 'amount', 'fee',
+          'feeType', 'netAmount', 'direction', 'reference', 'description', 'status', 'createdAt'
+        ])
+        && isValidId(d.ownerId)
+        && (!('counterpartyId' in d) || validStr(d.counterpartyId, 128))
+        && (!('counterpartyName' in d) || validStr(d.counterpartyName, 120))
+        && validReqStr(d.type, 64)
+        && nonNegNum(d.amount)
+        && nonNegNum(d.fee)
+        && (!('feeType' in d) || validStr(d.feeType, 64))
+        && nonNegNum(d.netAmount)
+        && d.direction in ['CREDIT', 'DEBIT']
+        && validReqStr(d.reference, 160)
+        && (!('description' in d) || validStr(d.description, 240))
+        && d.status in ['COMPLETED', 'PENDING', 'LOCKED', 'RELEASED', 'REFUNDED', 'REJECTED']
+        && d.createdAt is string;
+    }
+
+    function isValidProvider(d) {
+      return d.keys().hasAll(['userId', 'businessName', 'cashInRate', 'cashOutRate', 'dailyLimit', 'availability', 'collateralLocked', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'userId', 'businessName', 'cashInRate', 'cashOutRate', 'dailyLimit', 'capacity',
+          'availability', 'rating', 'successRate', 'completedCount',
+          'collateralLocked', 'collateralAvailable', 'floatKsh', 'floatLinkBalance',
+          'commissionTotal', 'commissionAvailable', 'commissionWithdrawn',
+          'floatLinkEmail', 'floatLinkAccountName', 'mpesaPhone',
+          'bankName', 'bankAccountName', 'bankAccountNumber', 'bankBranch',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.userId)
+        && validReqStr(d.businessName, 120)
+        && posNum(d.cashInRate)
+        && posNum(d.cashOutRate)
+        && posNum(d.dailyLimit)
+        && (!('capacity' in d) || nonNegNum(d.capacity))
+        && d.availability in ['AVAILABLE', 'BUSY', 'OFFLINE']
+        && (!('rating' in d) || nonNegNum(d.rating))
+        && (!('successRate' in d) || nonNegNum(d.successRate))
+        && (!('completedCount' in d) || nonNegNum(d.completedCount))
+        && nonNegNum(d.collateralLocked)
+        && (!('collateralAvailable' in d) || nonNegNum(d.collateralAvailable))
+        && (!('floatKsh' in d) || nonNegNum(d.floatKsh))
+        && (!('floatLinkBalance' in d) || nonNegNum(d.floatLinkBalance))
+        && (!('commissionTotal' in d) || nonNegNum(d.commissionTotal))
+        && (!('commissionAvailable' in d) || nonNegNum(d.commissionAvailable))
+        && (!('commissionWithdrawn' in d) || nonNegNum(d.commissionWithdrawn))
+        && (!('floatLinkEmail' in d) || validStr(d.floatLinkEmail, 160))
+        && (!('floatLinkAccountName' in d) || validStr(d.floatLinkAccountName, 120))
+        && (!('mpesaPhone' in d) || validStr(d.mpesaPhone, 40))
+        && (!('bankName' in d) || validStr(d.bankName, 100))
+        && (!('bankAccountName' in d) || validStr(d.bankAccountName, 120))
+        && (!('bankAccountNumber' in d) || validStr(d.bankAccountNumber, 60))
+        && (!('bankBranch' in d) || validStr(d.bankBranch, 100))
+        && d.status in ['PENDING_REVIEW', 'APPROVED', 'REJECTED', 'INACTIVE']
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidProviderApp(d) {
+      return d.keys().hasAll(['userId', 'businessName', 'applicationFee', 'collateralAmount', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'userId', 'applicantName', 'applicantEmail', 'businessName',
+          'proposedCashInRate', 'proposedCashOutRate', 'dailyLimit',
+          'floatLinkEmail', 'floatLinkAccountName', 'mpesaPhone',
+          'bankName', 'bankAccountName', 'bankAccountNumber', 'bankBranch',
+          'applicationFee', 'collateralAmount', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.userId)
+        && (!('applicantName' in d) || validStr(d.applicantName, 120))
+        && (!('applicantEmail' in d) || validStr(d.applicantEmail, 160))
+        && validReqStr(d.businessName, 120)
+        && (!('proposedCashInRate' in d) || posNum(d.proposedCashInRate))
+        && (!('proposedCashOutRate' in d) || posNum(d.proposedCashOutRate))
+        && (!('dailyLimit' in d) || posNum(d.dailyLimit))
+        && (!('floatLinkEmail' in d) || validStr(d.floatLinkEmail, 160))
+        && (!('floatLinkAccountName' in d) || validStr(d.floatLinkAccountName, 120))
+        && (!('mpesaPhone' in d) || validStr(d.mpesaPhone, 40))
+        && (!('bankName' in d) || validStr(d.bankName, 100))
+        && (!('bankAccountName' in d) || validStr(d.bankAccountName, 120))
+        && (!('bankAccountNumber' in d) || validStr(d.bankAccountNumber, 60))
+        && (!('bankBranch' in d) || validStr(d.bankBranch, 100))
+        && d.applicationFee == 5000
+        && d.collateralAmount == 5000
+        && d.status in ['PENDING_REVIEW', 'APPROVED', 'REJECTED']
+        && (!('adminNote' in d) || validStr(d.adminNote, 500))
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidCashTx(d) {
+      return d.keys().hasAll([
+        'type', 'userId', 'providerId', 'providerOwnerId',
+        'amount', 'totalFee', 'platformFee', 'providerCommission', 'netAmount',
+        'status', 'createdAt', 'updatedAt'
+      ])
+      && d.keys().hasOnly([
+        'type', 'userId', 'userName', 'providerId', 'providerOwnerId', 'providerName',
+        'amount', 'totalFee', 'platformFee', 'providerCommission', 'netAmount',
+        'floatLinkEmail', 'proofName', 'referenceCode', 'status', 'reason', 'approvedAt', 'createdAt', 'updatedAt'
+      ])
+      && d.type in ['CASH_IN', 'CASH_OUT']
+      && isValidId(d.userId)
+      && isValidId(d.providerId)
+      && isValidId(d.providerOwnerId)
+      && (!('userName' in d) || validStr(d.userName, 120))
+      && (!('providerName' in d) || validStr(d.providerName, 120))
+      && posNum(d.amount)
+      && nonNegNum(d.totalFee)
+      && nonNegNum(d.platformFee)
+      && nonNegNum(d.providerCommission)
+      && nonNegNum(d.netAmount)
+      && (!('floatLinkEmail' in d) || validStr(d.floatLinkEmail, 160))
+      && (!('proofName' in d) || validStr(d.proofName, 200))
+      && (!('referenceCode' in d) || validStr(d.referenceCode, 100))
+      && d.status in ['WAITING_PROVIDER', 'COMPLETED', 'REJECTED', 'CANCELLED', 'DISPUTED', 'EXPIRED']
+      && (!('reason' in d) || validStr(d.reason, 500))
+      && (!('approvedAt' in d) || validStr(d.approvedAt, 40))
+      && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidAdCampaign(d) {
+      return d.keys().hasAll([
+        'jobId', 'employerId', 'budgetCredits', 'spentCredits', 'remainingCredits',
+        'impressionsTarget', 'impressionsReceived', 'status', 'createdAt', 'updatedAt'
+      ])
+      && d.keys().hasOnly([
+        'jobId', 'jobTitle', 'employerId', 'employerName', 'targetAudience',
+        'budgetCredits', 'spentCredits', 'remainingCredits', 'impressionsTarget',
+        'impressionsReceived', 'clicks', 'applications', 'durationDays',
+        'startDate', 'expiryDate', 'refundedCredits', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(d.jobId)
+      && isValidId(d.employerId)
+      && (!('jobTitle' in d) || validStr(d.jobTitle, 140))
+      && (!('employerName' in d) || validStr(d.employerName, 120))
+      && (!('targetAudience' in d) || validStr(d.targetAudience, 160))
+      && posNum(d.budgetCredits)
+      && nonNegNum(d.spentCredits)
+      && nonNegNum(d.remainingCredits)
+      && posNum(d.impressionsTarget)
+      && nonNegNum(d.impressionsReceived)
+      && (!('clicks' in d) || nonNegNum(d.clicks))
+      && (!('applications' in d) || nonNegNum(d.applications))
+      && (!('durationDays' in d) || posNum(d.durationDays))
+      && (!('startDate' in d) || validStr(d.startDate, 40))
+      && (!('expiryDate' in d) || validStr(d.expiryDate, 40))
+      && (!('refundedCredits' in d) || nonNegNum(d.refundedCredits))
+      && d.status in ['ACTIVE', 'EXPIRED', 'REFUNDED', 'PAUSED']
+      && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidDispute(d) {
+      return d.keys().hasAll(['scope', 'targetId', 'openedBy', 'amount', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'scope', 'targetId', 'jobId', 'openedBy', 'openedByName',
+          'creatorId', 'workerId', 'providerOwnerId', 'amount', 'reason',
+          'resolutionNote', 'resolutionType', 'status', 'createdAt', 'updatedAt'
+        ])
+        && d.scope in ['JOB', 'CASH']
+        && isValidId(d.targetId)
+        && (!('jobId' in d) || validStr(d.jobId, 128))
+        && isValidId(d.openedBy)
+        && (!('openedByName' in d) || validStr(d.openedByName, 120))
+        && (!('creatorId' in d) || validStr(d.creatorId, 128))
+        && (!('workerId' in d) || validStr(d.workerId, 128))
+        && (!('providerOwnerId' in d) || validStr(d.providerOwnerId, 128))
+        && nonNegNum(d.amount)
+        && validReqStr(d.reason, 1500)
+        && (!('resolutionNote' in d) || validStr(d.resolutionNote, 1000))
+        && (!('resolutionType' in d) || d.resolutionType in ['NONE', 'RELEASE_TO_WORKER', 'REFUND_CREATOR', 'PARTIAL_SETTLE', 'RELEASE_CASH', 'REFUND_CASH'])
+        && d.status in ['OPEN', 'UNDER_REVIEW', 'RESOLVED']
+        && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidMessage(d) {
+      return d.keys().hasAll(['conversationId', 'participants', 'senderId', 'body', 'createdAt'])
+        && d.keys().hasOnly(['conversationId', 'participants', 'senderId', 'senderName', 'body', 'createdAt'])
+        && validReqStr(d.conversationId, 160)
+        && d.participants is list && d.participants.size() == 2 && d.participants[0] is string && d.participants[1] is string
+        && isValidId(d.senderId)
+        && (!('senderName' in d) || validStr(d.senderName, 120))
+        && validReqStr(d.body, 2000)
+        && d.createdAt is string;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll(['userId', 'title', 'body', 'read', 'createdAt'])
+        && d.keys().hasOnly(['userId', 'title', 'body', 'category', 'read', 'createdAt'])
+        && isValidId(d.userId)
+        && validReqStr(d.title, 120)
+        && validReqStr(d.body, 500)
+        && (!('category' in d) || validStr(d.category, 40))
+        && d.read is bool
+        && d.createdAt is string;
+    }
+
+    function isValidExplorerRecord(d) {
+      return d.keys().hasAll(['txId', 'type', 'reference', 'senderLabel', 'recipientLabel', 'amount', 'fee', 'currency', 'status', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['txId', 'type', 'reference', 'senderLabel', 'recipientLabel', 'amount', 'fee', 'feeType', 'currency', 'status', 'createdBy', 'createdAt'])
+        && isValidId(d.txId)
+        && validReqStr(d.type, 64)
+        && validReqStr(d.reference, 160)
+        && validReqStr(d.senderLabel, 120)
+        && validReqStr(d.recipientLabel, 120)
+        && nonNegNum(d.amount)
+        && nonNegNum(d.fee)
+        && (!('feeType' in d) || validStr(d.feeType, 64))
+        && d.currency in ['KSH', 'CREDITS']
+        && validReqStr(d.status, 40)
+        && isValidId(d.createdBy)
+        && d.createdAt is string;
+    }
+
+    function isValidRevenueTx(d) {
+      return d.keys().hasAll(['feeType', 'amountKsh', 'reference', 'sourceUserId', 'withdrawn', 'createdAt'])
+        && d.keys().hasOnly(['feeType', 'amountKsh', 'creditsCount', 'reference', 'sourceUserId', 'withdrawn', 'createdAt'])
+        && d.feeType in [
+          'JOB_POSTING_FEE', 'JOB_COMPLETION_FEE', 'WALLET_TRANSFER_FEE',
+          'FUNDING_PLATFORM_FEE', 'PROVIDER_APPLICATION_FEE', 'CREDIT_SALES', 'AD_REVENUE'
+        ]
+        && nonNegNum(d.amountKsh)
+        && (!('creditsCount' in d) || nonNegNum(d.creditsCount))
+        && validReqStr(d.reference, 160)
+        && isValidId(d.sourceUserId)
+        && d.withdrawn is bool
+        && d.createdAt is string;
+    }
+
+    function isValidSupplyRecord(d) {
+      return d.keys().hasAll(['action', 'amount', 'previousSupply', 'newSupply', 'reason', 'adminId', 'createdAt'])
+        && d.keys().hasOnly(['action', 'amount', 'previousSupply', 'newSupply', 'reason', 'adminId', 'createdAt'])
+        && d.action in ['SUPPLY_RELEASE', 'KSH_BURN', 'REVENUE_WITHDRAWAL']
+        && posNum(d.amount)
+        && nonNegNum(d.previousSupply)
+        && nonNegNum(d.newSupply) && d.newSupply <= 1000000000000
+        && validReqStr(d.reason, 400)
+        && isValidId(d.adminId)
+        && d.createdAt is string;
+    }
+
+    function isValidPlatformState(d) {
+      return d.keys().hasAll(['maxSupply', 'currentSupply', 'circulatingSupply', 'burnedSupply', 'updatedAt'])
+        && d.keys().hasOnly([
+          'maxSupply', 'currentSupply', 'circulatingSupply', 'lockedSupply', 'escrowSupply',
+          'treasurySupply', 'reserveSupply', 'burnedSupply',
+          'totalCreditsIssued', 'totalCreditsPurchased', 'totalCreditsUsedApplications',
+          'totalCreditsUsedPosting', 'totalCreditsUsedAds', 'totalCreditsReturned', 'updatedAt'
+        ])
+        && d.maxSupply == 1000000000000
+        && nonNegNum(d.currentSupply) && d.currentSupply <= 1000000000000
+        && nonNegNum(d.circulatingSupply)
+        && nonNegNum(d.burnedSupply)
+        && (!('lockedSupply' in d) || nonNegNum(d.lockedSupply))
+        && (!('escrowSupply' in d) || nonNegNum(d.escrowSupply))
+        && (!('treasurySupply' in d) || nonNegNum(d.treasurySupply))
+        && (!('reserveSupply' in d) || nonNegNum(d.reserveSupply))
+        && (!('totalCreditsIssued' in d) || nonNegNum(d.totalCreditsIssued))
+        && (!('totalCreditsPurchased' in d) || nonNegNum(d.totalCreditsPurchased))
+        && (!('totalCreditsUsedApplications' in d) || nonNegNum(d.totalCreditsUsedApplications))
+        && (!('totalCreditsUsedPosting' in d) || nonNegNum(d.totalCreditsUsedPosting))
+        && (!('totalCreditsUsedAds' in d) || nonNegNum(d.totalCreditsUsedAds))
+        && (!('totalCreditsReturned' in d) || nonNegNum(d.totalCreditsReturned))
+        && d.updatedAt is string;
+    }
+
+    function isValidIdempotency(d) {
+      return d.keys().hasAll(['ownerId', 'action', 'createdAt'])
+        && d.keys().hasOnly(['ownerId', 'action', 'createdAt'])
+        && isValidId(d.ownerId)
+        && validReqStr(d.action, 64)
+        && d.createdAt is string;
+    }
+
+    // ---- Collection Rules ----
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming())
+        && incoming().uid == uid
+        && incoming().providerStatus == 'NONE'
+        && incoming().roles.hasOnly(['JOB_SEEKER', 'JOB_CREATOR'])
+        && incoming().kshBalance == 0;
+      allow update: if isValidId(uid) && isValidUser(incoming()) && (
+        isAdmin() ||
+        (isOwner(uid)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().email == existing().email
+          && incoming().roles == existing().roles
+          && incoming().providerStatus == existing().providerStatus
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'bio', 'skills', 'experience', 'portfolioUrl', 'photoUrl',
+            'kshBalance', 'lockedKsh', 'jobEscrowTotal', 'fundingEscrowTotal',
+            'totalSpent', 'jobsCreated', 'jobsApplied', 'updatedAt'
+          ])
+        ) ||
+        (isSignedIn()
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().roles == existing().roles
+          && incoming().providerStatus == existing().providerStatus
+          && incoming().kshBalance >= existing().kshBalance
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kshBalance', 'fundingEscrowTotal', 'totalEarningsGross',
+            'totalFeesPaid', 'totalEarningsNet', 'jobsCompleted', 'jobsAccepted', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /email_directory/{emailKey} {
+      allow get: if isSignedIn() && isValidEmailKey(emailKey);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidEmailKey(emailKey) && isValidDirectoryEntry(incoming()) && incoming().uid == request.auth.uid;
+      allow update: if isSignedIn() && isValidEmailKey(emailKey) && isValidDirectoryEntry(incoming()) && existing().uid == request.auth.uid && incoming().uid == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidId(username);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(username) && isValidDirectoryEntry(incoming()) && incoming().uid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(username) && isValidDirectoryEntry(incoming()) && existing().uid == request.auth.uid && incoming().uid == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /credit_wallets/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isOwner(uid) && isValidCreditWallet(incoming()) && incoming().userId == uid && incoming().availableCredits == 10;
+      allow update: if isValidId(uid) && isValidCreditWallet(incoming()) && incoming().userId == existing().userId && (isOwner(uid) || isAdmin());
+      allow delete: if false;
+    }
+
+    match /credit_transactions/{txId} {
+      allow get: if isValidId(txId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId) && isSignedIn() && isValidCreditTx(incoming()) && (incoming().userId == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId);
+      allow list: if true;
+      allow create: if isValidId(jobId) && isSignedIn() && isValidJob(incoming()) && incoming().creatorId == request.auth.uid;
+      allow update: if isValidId(jobId) && isSignedIn() && isValidJob(incoming()) && incoming().creatorId == existing().creatorId && (
+        isAdmin() ||
+        existing().creatorId == request.auth.uid ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isPromoted', 'promotionScore', 'promotionExpiry', 'updatedAt'])
+      );
+      allow delete: if isValidId(jobId) && isAdmin();
+    }
+
+    match /job_escrows/{escrowId} {
+      allow get: if isValidId(escrowId) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.creatorId == request.auth.uid || isAdmin());
+      allow create: if isValidId(escrowId) && isSignedIn() && isValidJobEscrow(incoming()) && incoming().creatorId == request.auth.uid;
+      allow update: if isValidId(escrowId) && isSignedIn() && isValidJobEscrow(incoming()) && (existing().creatorId == request.auth.uid || isAdmin());
+      allow delete: if false;
+    }
+
+    match /job_escrow_allocations/{allocationId} {
+      allow get: if isValidId(allocationId) && isSignedIn();
+      allow list: if isSignedIn() && (
+        resource.data.creatorId == request.auth.uid ||
+        resource.data.workerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(allocationId) && isSignedIn() && isValidAllocation(incoming()) && incoming().creatorId == request.auth.uid;
+      allow update: if isValidId(allocationId) && isSignedIn() && isValidAllocation(incoming()) && (
+        isAdmin() ||
+        existing().creatorId == request.auth.uid ||
+        (existing().workerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedAt', 'updatedAt']))
+      );
+      allow delete: if false;
+    }
+
+    match /job_applications/{appId} {
+      allow get: if isValidId(appId) && isSignedIn() && (
+        existing().applicantId == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.applicantId == request.auth.uid ||
+        resource.data.creatorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(appId) && isSignedIn() && isValidApplication(incoming()) && incoming().applicantId == request.auth.uid && incoming().status == 'PENDING';
+      allow update: if isValidId(appId) && isSignedIn() && isValidApplication(incoming()) && (
+        isAdmin() ||
+        (existing().creatorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allocationId', 'updatedAt']))
+      );
+      allow delete: if false;
+    }
+
+    match /job_deliverables/{delivId} {
+      allow get: if isValidId(delivId) && isSignedIn() && (
+        existing().workerId == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.workerId == request.auth.uid ||
+        resource.data.creatorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(delivId) && isSignedIn() && isValidDeliverable(incoming()) && incoming().workerId == request.auth.uid;
+      allow update: if isValidId(delivId) && isSignedIn() && isValidDeliverable(incoming()) && (
+        isAdmin() ||
+        (existing().creatorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if false;
+    }
+
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId) && isSignedIn() && isValidWalletTx(incoming());
+      allow update, delete: if false;
+    }
+
+    // Bug fix: APPROVED providers are publicly visible to ALL registered users (not just admin)
+    match /funding_providers/{providerId} {
+      allow get: if isValidId(providerId) && isSignedIn() && (
+        existing().status == 'APPROVED' ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'APPROVED' ||
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(providerId) && isAdmin() && isValidProvider(incoming());
+      allow update: if isValidId(providerId) && isSignedIn() && isValidProvider(incoming()) && (
+        isAdmin() ||
+        (existing().userId == request.auth.uid
+          && incoming().status == existing().status
+          && incoming().userId == existing().userId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName', 'cashInRate', 'cashOutRate', 'dailyLimit', 'capacity',
+            'availability', 'floatLinkEmail', 'floatLinkAccountName', 'mpesaPhone',
+            'bankName', 'bankAccountName', 'bankAccountNumber', 'bankBranch',
+            'collateralLocked', 'collateralAvailable', 'floatKsh', 'floatLinkBalance',
+            'commissionTotal', 'commissionAvailable', 'commissionWithdrawn', 'completedCount', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /provider_applications/{appId} {
+      allow get: if isValidId(appId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(appId) && isSignedIn() && isValidProviderApp(incoming()) && incoming().userId == request.auth.uid && incoming().status == 'PENDING_REVIEW';
+      allow update: if isValidId(appId) && isAdmin() && isValidProviderApp(incoming());
+      allow delete: if false;
+    }
+
+    match /cash_transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        existing().providerOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.providerOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(txId) && isSignedIn() && isValidCashTx(incoming()) && incoming().userId == request.auth.uid && incoming().status == 'WAITING_PROVIDER';
+      allow update: if isValidId(txId) && isSignedIn() && isValidCashTx(incoming()) && (
+        isAdmin() ||
+        (existing().providerOwnerId == request.auth.uid && existing().status == 'WAITING_PROVIDER' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'approvedAt', 'updatedAt'])) ||
+        (existing().userId == request.auth.uid && existing().status == 'WAITING_PROVIDER' && incoming().status == 'DISPUTED' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'updatedAt']))
+      );
+      allow delete: if false;
+    }
+
+    match /ad_campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.employerId == request.auth.uid || resource.data.status == 'ACTIVE' || isAdmin());
+      allow create: if isValidId(campaignId) && isSignedIn() && isValidAdCampaign(incoming()) && incoming().employerId == request.auth.uid;
+      allow update: if isValidId(campaignId) && isSignedIn() && isValidAdCampaign(incoming()) && (
+        isAdmin() ||
+        existing().employerId == request.auth.uid ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['impressionsReceived', 'clicks', 'applications', 'spentCredits', 'remainingCredits', 'status', 'updatedAt'])
+      );
+      allow delete: if false;
+    }
+
+    match /disputes/{disputeId} {
+      allow get: if isValidId(disputeId) && isSignedIn() && (
+        existing().openedBy == request.auth.uid ||
+        existing().creatorId == request.auth.uid ||
+        existing().workerId == request.auth.uid ||
+        existing().providerOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.openedBy == request.auth.uid ||
+        resource.data.creatorId == request.auth.uid ||
+        resource.data.workerId == request.auth.uid ||
+        resource.data.providerOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(disputeId) && isSignedIn() && isValidDispute(incoming()) && incoming().openedBy == request.auth.uid && incoming().status == 'OPEN';
+      allow update: if isValidId(disputeId) && isAdmin() && isValidDispute(incoming());
+      allow delete: if false;
+    }
+
+    match /messages/{msgId} {
+      allow get: if isValidId(msgId) && isSignedIn() && (request.auth.uid in existing().participants || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participants || isAdmin());
+      allow create: if isValidId(msgId) && isSignedIn() && isValidMessage(incoming()) && incoming().senderId == request.auth.uid && (request.auth.uid in incoming().participants);
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(notifId) && isSignedIn() && isValidNotification(incoming());
+      allow update: if isValidId(notifId) && isSignedIn() && isValidNotification(incoming()) && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if false;
+    }
+
+    match /explorer_records/{recId} {
+      allow get: if isValidId(recId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(recId) && isSignedIn() && isValidExplorerRecord(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Bug fix: Revenue is strictly ADMIN-ONLY for read/list/update/delete
+    match /revenue_transactions/{txId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(txId) && isSignedIn() && isValidRevenueTx(incoming()) && incoming().sourceUserId == request.auth.uid && incoming().withdrawn == false;
+      allow update: if isValidId(txId) && isAdmin() && isValidRevenueTx(incoming());
+      allow delete: if false;
+    }
+
+    match /supply_records/{recId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(recId) && isAdmin() && isValidSupplyRecord(incoming());
+      allow update, delete: if false;
+    }
+
+    match /platform_state/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if false;
+      allow create: if isValidId(docId) && isAdmin() && isValidPlatformState(incoming());
+      allow update: if isValidId(docId) && isSignedIn() && isValidPlatformState(incoming()) && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'circulatingSupply', 'lockedSupply', 'escrowSupply', 'reserveSupply',
+          'totalCreditsIssued', 'totalCreditsPurchased', 'totalCreditsUsedApplications',
+          'totalCreditsUsedPosting', 'totalCreditsUsedAds', 'totalCreditsReturned', 'updatedAt'
+        ])
+      );
+      allow delete: if false;
+    }
+
+    match /idempotency_keys/{key} {
+      allow get: if isValidId(key) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(key) && isSignedIn() && isValidIdempotency(incoming()) && incoming().ownerId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
