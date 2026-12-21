@@ -49,8 +49,43 @@ export interface UnifiedAttachment {
   sampleRateHz?: number;
   uploadedBy: string;
   uploadedAt: string;
-  dataUrl?: string; // Stored for small files (< 320 KB) for instant in-app playback/preview
+  dataUrl?: string; // Legacy inline preview for pre-upgrade small files (< 320 KB)
   waveform?: number[]; // Normalized 0..1 bar amplitudes
+  fileId?: string;
+  fileUrl?: string;
+  thumbnailUrl?: string;
+  uploadType?: 'requirement' | 'proof';
+  scanStatus?: 'CLEAN';
+  jobId?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface MediaFile {
+  id: string;
+  user_id: string;
+  job_id: string;
+  application_id?: string;
+  deliverable_id?: string;
+  creator_id?: string;
+  worker_id?: string;
+  upload_type: 'requirement' | 'proof';
+  access_scope: 'PUBLIC_JOB' | 'PRIVATE_SUBMISSION';
+  file_name: string;
+  file_url: string;
+  thumbnail_url?: string;
+  file_format: string;
+  mime_type: string;
+  kind: 'IMAGE' | 'PDF' | 'VIDEO' | 'AUDIO';
+  file_size: number;
+  duration_sec?: number;
+  bitrate_kbps?: number;
+  sample_rate_hz?: number;
+  width?: number;
+  height?: number;
+  scan_status: 'CLEAN';
+  storage_provider?: 's3' | 'local';
+  created_at: string;
 }
 
 export interface UserAccount {

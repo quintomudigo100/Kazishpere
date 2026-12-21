@@ -12,6 +12,7 @@ import {
   rejectApplicant,
   submitDeliverableAtomic,
 } from '../lib/ledger.ts';
+import { bindMediaFiles } from '../lib/upload.ts';
 import type {
   AppRoute,
   Job,
@@ -27,8 +28,10 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
   const { account } = useAuth();
   const [apps, setApps] = useState<JobApplication[]>([]);
   const [allocs, setAllocs] = useState<JobEscrowAllocation[]>([]);
+  const [myDelivs, setMyDelivs] = useState<JobDeliverable[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitTarget, setSubmitTarget] = useState<JobEscrowAllocation | null>(null);
+  const [viewProofTarget, setViewProofTarget] = useState<{ alloc: JobEscrowAllocation; deliv: JobDeliverable } | null>(null);
   const [description, setDescription] = useState('');
   const [links, setLinks] = useState('');
   const [attachments, setAttachments] = useState<UnifiedAttachment[]>([]);
@@ -39,9 +42,10 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
     if (!account) return;
     setLoading(true);
     try {
-      const [aSnap, alSnap] = await Promise.all([
+      const [aSnap, alSnap, dSnap] = await Promise.all([
         getDocs(query(collection(db, 'job_applications'), where('applicantId', '==', account.uid), limit(60))),
         getDocs(query(collection(db, 'job_escrow_allocations'), where('workerId', '==', account.uid), limit(60))),
+        getDocs(query(collection(db, 'job_deliverables'), where('workerId', '==', account.uid), limit(60))),
       ]);
       setApps(
         aSnap.docs
@@ -49,6 +53,7 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
           .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
       );
       setAllocs(alSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobEscrowAllocation));
+      setMyDelivs(dSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobDeliverable));
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to load applications.' });
     } finally {
@@ -66,7 +71,16 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
     setBusy(true);
     setNotice(null);
     try {
-      await submitDeliverableAtomic(account, submitTarget, description, links, attachments);
+      const delivId = await submitDeliverableAtomic(account, submitTarget, description, links, attachments);
+      if (attachments.length > 0) {
+        await bindMediaFiles(attachments, {
+          jobId: submitTarget.jobId,
+          deliverableId: delivId,
+          creatorId: submitTarget.creatorId,
+          workerId: account.uid,
+          accessScope: 'PRIVATE_SUBMISSION',
+        });
+      }
       setNotice({ kind: 'success', text: 'Work submitted! Status moved to Awaiting Approval.' });
       setSubmitTarget(null);
       setDescription('');
@@ -144,36 +158,48 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {allocs.map((al) => (
-                  <tr key={al.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-medium text-slate-900">{al.jobTitle || al.jobId}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums">{formatKsh(al.grossAmount)}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-500">{formatKsh(al.platformFee)}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#047857]">{formatKsh(al.netAmount)}</td>
-                    <td className="px-4 py-3"><StatusText status={al.status} /></td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                      {['ACTIVE', 'ASSIGNED'].includes(al.status) && (
-                        <button
-                          type="button"
-                          onClick={() => setSubmitTarget(al)}
-                          className="text-xs font-medium text-white bg-[#047857] px-3 py-1.5 rounded-md hover:bg-[#065F46] cursor-pointer"
-                        >
-                          Mark Job Completed
-                        </button>
-                      )}
-                      {['AWAITING_APPROVAL', 'SUBMITTED'].includes(al.status) && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleDispute(al)}
-                          className="text-xs font-medium text-[#B91C1C] hover:underline cursor-pointer"
-                        >
-                          Open Dispute
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {allocs.map((al) => {
+                  const submitted = myDelivs.find((d) => d.allocationId === al.id);
+                  return (
+                    <tr key={al.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-medium text-slate-900">{al.jobTitle || al.jobId}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums">{formatKsh(al.grossAmount)}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-500">{formatKsh(al.platformFee)}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#047857]">{formatKsh(al.netAmount)}</td>
+                      <td className="px-4 py-3"><StatusText status={al.status} /></td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                        {submitted && (
+                          <button
+                            type="button"
+                            onClick={() => setViewProofTarget({ alloc: al, deliv: submitted })}
+                            className="text-xs font-medium text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-md hover:bg-slate-50 cursor-pointer"
+                          >
+                            View Proof{submitted.attachments?.length ? ` (${submitted.attachments.length})` : ''}
+                          </button>
+                        )}
+                        {['ACTIVE', 'ASSIGNED'].includes(al.status) && (
+                          <button
+                            type="button"
+                            onClick={() => setSubmitTarget(al)}
+                            className="text-xs font-medium text-white bg-[#047857] px-3 py-1.5 rounded-md hover:bg-[#065F46] cursor-pointer"
+                          >
+                            Mark Job Completed
+                          </button>
+                        )}
+                        {['AWAITING_APPROVAL', 'SUBMITTED'].includes(al.status) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDispute(al)}
+                            className="text-xs font-medium text-[#B91C1C] hover:underline cursor-pointer"
+                          >
+                            Open Dispute
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -247,12 +273,17 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1">Deliverables & Audio Proof</label>
+              <label className="block text-xs font-semibold text-slate-800 mb-1">Completion Proof & Deliverables</label>
               <UnifiedAttachmentUploader
                 uploaderName={account?.fullName || 'Worker'}
+                uploadType="proof"
+                jobId={submitTarget.jobId}
+                creatorId={submitTarget.creatorId}
+                workerId={account?.uid}
                 attachments={attachments}
                 onChange={setAttachments}
-                label="Upload proof of work (MP3, WAV, PDF, screenshots, video)"
+                label="Upload proof of work (PDF reports, before/after photos, video, audio)"
+                helperText="Visible only to you, the job creator, and KaziSphere admin for dispute resolution"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
@@ -264,6 +295,27 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      <Modal open={Boolean(viewProofTarget)} onClose={() => setViewProofTarget(null)} title="Submitted Proof">
+        {viewProofTarget && (
+          <div className="space-y-4">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">{viewProofTarget.alloc.jobTitle}</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Status: {viewProofTarget.deliv.status} · Submitted {formatDateShort(viewProofTarget.deliv.createdAt)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-800">Completion Description</p>
+              <p className="text-sm text-slate-600 mt-1 whitespace-pre-line">{viewProofTarget.deliv.description}</p>
+            </div>
+            {viewProofTarget.deliv.links && (
+              <p className="text-xs text-[#047857] break-all">{viewProofTarget.deliv.links}</p>
+            )}
+            <AttachmentList attachments={viewProofTarget.deliv.attachments || []} />
+          </div>
         )}
       </Modal>
     </div>

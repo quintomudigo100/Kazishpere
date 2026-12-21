@@ -491,6 +491,38 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "action", "createdAt"]
+    },
+    "MediaFile": {
+      "title": "MediaFile",
+      "description": "Uploaded supporting requirement or job completion proof media linked to jobs, applications, deliverables, and user accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "job_id": { "type": "string", "maxLength": 128 },
+        "application_id": { "type": "string", "maxLength": 128 },
+        "deliverable_id": { "type": "string", "maxLength": 128 },
+        "creator_id": { "type": "string", "maxLength": 128 },
+        "worker_id": { "type": "string", "maxLength": 128 },
+        "upload_type": { "type": "string", "enum": ["requirement", "proof"] },
+        "access_scope": { "type": "string", "enum": ["PUBLIC_JOB", "PRIVATE_SUBMISSION"] },
+        "file_name": { "type": "string", "maxLength": 200 },
+        "file_url": { "type": "string", "maxLength": 2000 },
+        "thumbnail_url": { "type": "string", "maxLength": 2000 },
+        "file_format": { "type": "string", "maxLength": 32 },
+        "mime_type": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["IMAGE", "PDF", "VIDEO", "AUDIO"] },
+        "file_size": { "type": "number" },
+        "duration_sec": { "type": "number" },
+        "bitrate_kbps": { "type": "number" },
+        "sample_rate_hz": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "scan_status": { "type": "string", "enum": ["CLEAN"] },
+        "storage_provider": { "type": "string", "enum": ["s3", "local"] },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user_id", "upload_type", "access_scope", "file_name", "file_url", "file_format", "mime_type", "kind", "file_size", "scan_status", "created_at"]
     }
   },
   "firestore": {
@@ -517,6 +549,7 @@
     "/revenue_transactions/{txId}": { "schema": { "$ref": "#/entities/RevenueTransaction" }, "description": "Admin-only platform revenue ledger" },
     "/supply_records/{recId}": { "schema": { "$ref": "#/entities/SupplyRecord" }, "description": "Admin-only KSH supply release and burn log" },
     "/platform_state/{docId}": { "schema": { "$ref": "#/entities/PlatformPublicState" }, "description": "Public aggregate supply and credit counters" },
-    "/idempotency_keys/{key}": { "schema": { "$ref": "#/entities/IdempotencyKey" }, "description": "Transaction idempotency guard" }
+    "/idempotency_keys/{key}": { "schema": { "$ref": "#/entities/IdempotencyKey" }, "description": "Transaction idempotency guard" },
+    "/media_files/{fileId}": { "schema": { "$ref": "#/entities/MediaFile" }, "description": "Uploaded job requirement and completion proof files" }
   }
 }

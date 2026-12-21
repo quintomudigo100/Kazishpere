@@ -552,6 +552,43 @@ service cloud.firestore {
         && d.createdAt is string;
     }
 
+    function isValidMediaFile(d) {
+      return d.keys().hasAll([
+        'id', 'user_id', 'upload_type', 'access_scope', 'file_name', 'file_url',
+        'file_format', 'mime_type', 'kind', 'file_size', 'scan_status', 'created_at'
+      ])
+      && d.keys().hasOnly([
+        'id', 'user_id', 'job_id', 'application_id', 'deliverable_id', 'creator_id', 'worker_id',
+        'upload_type', 'access_scope', 'file_name', 'file_url', 'thumbnail_url',
+        'file_format', 'mime_type', 'kind', 'file_size', 'duration_sec', 'bitrate_kbps',
+        'sample_rate_hz', 'width', 'height', 'scan_status', 'storage_provider', 'created_at'
+      ])
+      && isValidId(d.id)
+      && isValidId(d.user_id)
+      && (!('job_id' in d) || validStr(d.job_id, 128))
+      && (!('application_id' in d) || validStr(d.application_id, 128))
+      && (!('deliverable_id' in d) || validStr(d.deliverable_id, 128))
+      && (!('creator_id' in d) || validStr(d.creator_id, 128))
+      && (!('worker_id' in d) || validStr(d.worker_id, 128))
+      && d.upload_type in ['requirement', 'proof']
+      && d.access_scope in ['PUBLIC_JOB', 'PRIVATE_SUBMISSION']
+      && validReqStr(d.file_name, 200)
+      && validReqStr(d.file_url, 2000)
+      && (!('thumbnail_url' in d) || validStr(d.thumbnail_url, 2000))
+      && validReqStr(d.file_format, 32)
+      && validReqStr(d.mime_type, 120)
+      && d.kind in ['IMAGE', 'PDF', 'VIDEO', 'AUDIO']
+      && nonNegNum(d.file_size) && d.file_size <= 52428800
+      && (!('duration_sec' in d) || nonNegNum(d.duration_sec))
+      && (!('bitrate_kbps' in d) || nonNegNum(d.bitrate_kbps))
+      && (!('sample_rate_hz' in d) || nonNegNum(d.sample_rate_hz))
+      && (!('width' in d) || nonNegNum(d.width))
+      && (!('height' in d) || nonNegNum(d.height))
+      && d.scan_status == 'CLEAN'
+      && (!('storage_provider' in d) || d.storage_provider in ['s3', 'local'])
+      && d.created_at is string;
+    }
+
     // ---- Collection Rules ----
 
     match /admins/{uid} {
@@ -917,6 +954,41 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isValidId(key) && isSignedIn() && isValidIdempotency(incoming()) && incoming().ownerId == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    match /media_files/{fileId} {
+      allow get: if isValidId(fileId) && isSignedIn() && (
+        existing().user_id == request.auth.uid ||
+        existing().creator_id == request.auth.uid ||
+        existing().worker_id == request.auth.uid ||
+        (existing().upload_type == 'requirement' && existing().access_scope == 'PUBLIC_JOB') ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid ||
+        resource.data.creator_id == request.auth.uid ||
+        resource.data.worker_id == request.auth.uid ||
+        (resource.data.upload_type == 'requirement' && resource.data.access_scope == 'PUBLIC_JOB') ||
+        isAdmin()
+      );
+      allow create: if isValidId(fileId)
+        && isSignedIn()
+        && isValidMediaFile(incoming())
+        && incoming().id == fileId
+        && incoming().user_id == request.auth.uid;
+      allow update: if isValidId(fileId)
+        && isSignedIn()
+        && isValidMediaFile(incoming())
+        && incoming().id == existing().id
+        && incoming().user_id == existing().user_id
+        && (
+          isAdmin() ||
+          (existing().user_id == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'job_id', 'application_id', 'deliverable_id', 'creator_id', 'worker_id',
+            'access_scope', 'file_url', 'thumbnail_url'
+          ]))
+        );
+      allow delete: if isValidId(fileId) && isSignedIn() && (existing().user_id == request.auth.uid || isAdmin());
     }
   }
 }

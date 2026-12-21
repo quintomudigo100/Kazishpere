@@ -25,11 +25,13 @@ import type {
   Dispute,
   ExplorerRecord,
   FeeType,
+  JobDeliverable,
   PlatformPublicState,
   ProviderApplication,
   RevenueTransaction,
   SupplyRecord,
 } from '../lib/types.ts';
+import { AttachmentList } from './AudioModule.tsx';
 import { EmptyState, InlineNotice, SectionHeader, StatCell, StatusText } from './ui.tsx';
 
 export const ExplorerView: React.FC = () => {
@@ -273,6 +275,7 @@ export const AdminDashboardView: React.FC = () => {
   const { account, isAdmin } = useAuth();
   const [apps, setApps] = useState<ProviderApplication[]>([]);
   const [disputes, setDisputes] = useState<Dispute[]>([]);
+  const [deliverables, setDeliverables] = useState<JobDeliverable[]>([]);
   const [supplyState, setSupplyState] = useState<PlatformPublicState | null>(null);
   const [supplyLogs, setSupplyLogs] = useState<SupplyRecord[]>([]);
   const [userCount, setUserCount] = useState(0);
@@ -284,9 +287,10 @@ export const AdminDashboardView: React.FC = () => {
 
   const load = async () => {
     if (!isAdmin) return;
-    const [aSnap, dSnap, sSnap, uSnap, srSnap, demoCount] = await Promise.all([
+    const [aSnap, dSnap, delivSnap, sSnap, uSnap, srSnap, demoCount] = await Promise.all([
       getDocs(query(collection(db, 'provider_applications'), orderBy('createdAt', 'desc'), limit(30))),
       getDocs(query(collection(db, 'disputes'), orderBy('createdAt', 'desc'), limit(30))),
+      getDocs(query(collection(db, 'job_deliverables'), orderBy('createdAt', 'desc'), limit(60))),
       getDoc(doc(db, 'platform_state', 'global')),
       getDocs(query(collection(db, 'users'), limit(100))),
       getDocs(query(collection(db, 'supply_records'), orderBy('createdAt', 'desc'), limit(20))),
@@ -294,6 +298,7 @@ export const AdminDashboardView: React.FC = () => {
     ]);
     setApps(aSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as ProviderApplication));
     setDisputes(dSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Dispute));
+    setDeliverables(delivSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobDeliverable));
     setSupplyState(sSnap.exists() ? (sSnap.data() as PlatformPublicState) : null);
     setUserCount(uSnap.size);
     setSupplyLogs(srSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as SupplyRecord));
@@ -459,35 +464,56 @@ export const AdminDashboardView: React.FC = () => {
         {disputes.length === 0 ? (
           <p className="p-6 text-sm text-slate-500 text-center">No escrow disputes open.</p>
         ) : (
-          disputes.map((d) => (
-            <div key={d.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-semibold text-slate-900">{d.scope} Dispute · {formatKsh(d.amount)}</p>
-                <p className="text-xs text-slate-600 mt-0.5">{d.reason}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <StatusText status={d.status} />
-                {d.status !== 'RESOLVED' && d.scope === 'JOB' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => account && void resolveDisputeAtomic(account.uid, d, 'RELEASE_TO_WORKER', 'Released in worker favor').then(load)}
-                      className="px-3 py-1.5 text-xs font-medium text-white bg-[#047857] rounded-md cursor-pointer"
-                    >
-                      Release to Worker
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => account && void resolveDisputeAtomic(account.uid, d, 'REFUND_CREATOR', 'Refunded to creator').then(load)}
-                      className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md cursor-pointer"
-                    >
-                      Refund Creator
-                    </button>
-                  </>
+          disputes.map((d) => {
+            const matchedDeliv =
+              d.scope === 'JOB'
+                ? deliverables.find((x) => x.allocationId === d.targetId) ||
+                  deliverables.find((x) => x.jobId === d.jobId && x.workerId === d.workerId)
+                : undefined;
+            return (
+              <div key={d.id} className="p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">{d.scope} Dispute · {formatKsh(d.amount)}</p>
+                    <p className="text-xs text-slate-600 mt-0.5">{d.reason}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusText status={d.status} />
+                    {d.status !== 'RESOLVED' && d.scope === 'JOB' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => account && void resolveDisputeAtomic(account.uid, d, 'RELEASE_TO_WORKER', 'Released in worker favor').then(load)}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-[#047857] rounded-md cursor-pointer"
+                        >
+                          Release to Worker
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => account && void resolveDisputeAtomic(account.uid, d, 'REFUND_CREATOR', 'Refunded to creator').then(load)}
+                          className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md cursor-pointer"
+                        >
+                          Refund Creator
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {matchedDeliv && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                    <p className="text-xs font-semibold text-slate-800">
+                      Submitted Proof Evidence ({matchedDeliv.workerName})
+                    </p>
+                    <p className="text-xs text-slate-600 whitespace-pre-line">{matchedDeliv.description}</p>
+                    {matchedDeliv.links && (
+                      <p className="text-xs text-[#047857] break-all">{matchedDeliv.links}</p>
+                    )}
+                    <AttachmentList attachments={matchedDeliv.attachments || []} />
+                  </div>
                 )}
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

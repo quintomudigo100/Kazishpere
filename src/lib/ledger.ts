@@ -453,6 +453,16 @@ function sanitizeAttachments(attachments?: UnifiedAttachment[]): UnifiedAttachme
       uploadedBy: String(att.uploadedBy || '').slice(0, 120),
       uploadedAt: String(att.uploadedAt || nowIso()),
     };
+    if (att.fileId) clean.fileId = String(att.fileId).slice(0, 128);
+    if (att.fileUrl) clean.fileUrl = String(att.fileUrl).slice(0, 2000);
+    if (att.thumbnailUrl) clean.thumbnailUrl = String(att.thumbnailUrl).slice(0, 2000);
+    if (att.uploadType === 'requirement' || att.uploadType === 'proof') {
+      clean.uploadType = att.uploadType;
+    }
+    if (att.scanStatus === 'CLEAN') clean.scanStatus = 'CLEAN';
+    if (att.jobId) clean.jobId = String(att.jobId).slice(0, 128);
+    if (att.width !== undefined && Number.isFinite(att.width)) clean.width = att.width;
+    if (att.height !== undefined && Number.isFinite(att.height)) clean.height = att.height;
     if (att.durationSec !== undefined && Number.isFinite(att.durationSec)) {
       clean.durationSec = att.durationSec;
     }
@@ -463,9 +473,10 @@ function sanitizeAttachments(attachments?: UnifiedAttachment[]): UnifiedAttachme
       clean.sampleRateHz = att.sampleRateHz;
     }
     if (Array.isArray(att.waveform) && att.waveform.length > 0) {
-      clean.waveform = att.waveform.filter((n) => Number.isFinite(n));
+      clean.waveform = att.waveform.filter((n) => Number.isFinite(n)).slice(0, 64);
     }
-    if (typeof att.dataUrl === 'string' && att.dataUrl.length > 0) {
+    // Never store large base64 dataUrl when server fileUrl exists
+    if (!clean.fileUrl && typeof att.dataUrl === 'string' && att.dataUrl.length > 0 && att.dataUrl.length < 320_000) {
       clean.dataUrl = att.dataUrl;
     }
     return clean;
@@ -920,7 +931,7 @@ export async function submitDeliverableAtomic(
   description: string,
   links: string,
   attachments: UnifiedAttachment[],
-): Promise<void> {
+): Promise<string> {
   if (!description.trim()) throw new Error('Please describe your completed work before submitting.');
   const ts = nowIso();
   const delivId = makeId('dlv');
@@ -965,6 +976,7 @@ export async function submitDeliverableAtomic(
         createdAt: ts,
       });
     });
+    return delivId;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'job_deliverables');
   }

@@ -9,6 +9,7 @@ import {
   SOCIAL_MEDIA_CATEGORIES,
 } from '../lib/constants.ts';
 import { calculateJobEconomics, publishJobAtomic } from '../lib/ledger.ts';
+import { bindMediaFiles } from '../lib/upload.ts';
 import type { AppRoute, UnifiedAttachment, WorkMode } from '../lib/types.ts';
 import { UnifiedAttachmentUploader } from './AudioModule.tsx';
 import { InlineNotice, Modal, SectionHeader } from './ui.tsx';
@@ -62,7 +63,7 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
     setBusy(true);
     setNotice(null);
     try {
-      await publishJobAtomic(account.uid, {
+      const jobId = await publishJobAtomic(account.uid, {
         title,
         category,
         subcategory: category,
@@ -84,6 +85,13 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
         attachments,
         asDraft,
       });
+      if (attachments.length > 0) {
+        await bindMediaFiles(attachments, {
+          jobId,
+          creatorId: account.uid,
+          accessScope: 'PUBLIC_JOB',
+        });
+      }
       setConfirmOpen(false);
       setNotice({
         kind: 'success',
@@ -254,12 +262,16 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
 
           <div>
             <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-              Attachments & Audio Instructions
+              Supporting Requirements & Instructions (PDF, Images, Video, Audio)
             </label>
             <UnifiedAttachmentUploader
               uploaderName={account?.fullName || 'Creator'}
+              uploadType="requirement"
+              creatorId={account?.uid}
               attachments={attachments}
               onChange={setAttachments}
+              label="Upload job requirements (drawings, guides, images, videos, voice notes)"
+              helperText="PDF up to 15 MB · JPG/PNG/WEBP up to 10 MB · MP3/WAV/M4A/AAC/OGG up to 25 MB · MP4/MOV/WEBM up to 50 MB"
             />
           </div>
 
