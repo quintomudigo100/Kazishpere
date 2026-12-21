@@ -110,7 +110,7 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'userId', 'availableCredits', 'adLockedCredits', 'totalReceived', 'totalPurchased',
           'totalUsed', 'totalUsedApplications', 'totalUsedPosting', 'totalUsedAds',
-          'lastMonthlyGrantMonth', 'updatedAt'
+          'lastMonthlyGrantMonth', 'lastRefundAppId', 'updatedAt'
         ])
         && isValidId(d.userId)
         && nonNegNum(d.availableCredits)
@@ -122,22 +122,31 @@ service cloud.firestore {
         && (!('totalUsedPosting' in d) || nonNegNum(d.totalUsedPosting))
         && (!('totalUsedAds' in d) || nonNegNum(d.totalUsedAds))
         && (!('lastMonthlyGrantMonth' in d) || validStr(d.lastMonthlyGrantMonth, 16))
+        && (!('lastRefundAppId' in d) || validStr(d.lastRefundAppId, 128))
         && d.updatedAt is string;
     }
 
     function isValidCreditTx(d) {
       return d.keys().hasAll(['userId', 'transactionType', 'amount', 'valueKsh', 'status', 'reference', 'createdAt'])
-        && d.keys().hasOnly(['userId', 'transactionType', 'amount', 'valueKsh', 'status', 'reference', 'createdAt'])
+        && d.keys().hasOnly([
+          'userId', 'transactionType', 'amount', 'valueKsh', 'status', 'reference',
+          'applicationId', 'jobTitle', 'originalDeduction', 'statusNote', 'createdAt'
+        ])
         && isValidId(d.userId)
         && d.transactionType in [
           'NEW_ACCOUNT_CREDIT', 'FREE_MONTHLY_CREDIT', 'CREDIT_PURCHASE',
-          'JOB_APPLICATION_DEDUCTION', 'JOB_POSTING_DEDUCTION', 'AD_CAMPAIGN_FUNDING',
-          'AD_IMPRESSION_DEDUCTION', 'AD_CREDIT_REFUND', 'CAMPAIGN_EXTENSION', 'PLATFORM_RETURN'
+          'JOB_APPLICATION_DEDUCTION', 'JOB_APPLICATION_REFUND', 'JOB_POSTING_DEDUCTION',
+          'AD_CAMPAIGN_FUNDING', 'AD_IMPRESSION_DEDUCTION', 'AD_CREDIT_REFUND',
+          'CAMPAIGN_EXTENSION', 'PLATFORM_RETURN'
         ]
         && (d.amount is int || d.amount is float)
         && (d.valueKsh is int || d.valueKsh is float)
         && d.status in ['COMPLETED', 'PENDING', 'FAILED']
         && validReqStr(d.reference, 160)
+        && (!('applicationId' in d) || validStr(d.applicationId, 128))
+        && (!('jobTitle' in d) || validStr(d.jobTitle, 140))
+        && (!('originalDeduction' in d) || nonNegNum(d.originalDeduction))
+        && (!('statusNote' in d) || validStr(d.statusNote, 160))
         && d.createdAt is string;
     }
 
@@ -232,7 +241,11 @@ service cloud.firestore {
 
     function isValidApplication(d) {
       return d.keys().hasAll(['jobId', 'creatorId', 'applicantId', 'applicantName', 'status', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['jobId', 'jobTitle', 'creatorId', 'applicantId', 'applicantName', 'coverNote', 'status', 'allocationId', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'jobId', 'jobTitle', 'creatorId', 'applicantId', 'applicantName', 'coverNote',
+          'status', 'allocationId', 'tokensUsed', 'tokenRefunded', 'refundAmount', 'refundedAt',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(d.jobId)
         && isValidId(d.creatorId)
         && isValidId(d.applicantId)
@@ -241,6 +254,10 @@ service cloud.firestore {
         && (!('coverNote' in d) || validStr(d.coverNote, 1500))
         && d.status in ['PENDING', 'ACCEPTED', 'REJECTED']
         && (!('allocationId' in d) || validStr(d.allocationId, 128))
+        && (!('tokensUsed' in d) || nonNegNum(d.tokensUsed))
+        && (!('tokenRefunded' in d) || d.tokenRefunded is bool)
+        && (!('refundAmount' in d) || nonNegNum(d.refundAmount))
+        && (!('refundedAt' in d) || validStr(d.refundedAt, 40))
         && d.createdAt is string && d.updatedAt is string;
     }
 
@@ -602,14 +619,55 @@ service cloud.firestore {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(uid) && isOwner(uid) && isValidCreditWallet(incoming()) && incoming().userId == uid && incoming().availableCredits == 10;
-      allow update: if isValidId(uid) && isValidCreditWallet(incoming()) && incoming().userId == existing().userId && (isOwner(uid) || isAdmin());
+      allow update: if isValidId(uid) && isSignedIn() && isValidCreditWallet(incoming()) && incoming().userId == existing().userId && (
+        isOwner(uid) ||
+        isAdmin() ||
+        (
+          ('lastRefundAppId' in incoming())
+          && isValidId(incoming().lastRefundAppId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'availableCredits', 'totalUsed', 'totalUsedApplications', 'lastRefundAppId', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId))
+          && get(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data.creatorId == request.auth.uid
+          && get(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data.applicantId == uid
+          && get(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data.status == 'PENDING'
+          && getAfter(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data.status == 'REJECTED'
+          && getAfter(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data.tokenRefunded == true
+          && math.abs(
+            (incoming().availableCredits - existing().availableCredits)
+            - ('tokensUsed' in get(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data ? get(/databases/$(database)/documents/job_applications/$(incoming().lastRefundAppId)).data.tokensUsed : 1)
+          ) <= 0.001
+        )
+      );
       allow delete: if false;
     }
 
     match /credit_transactions/{txId} {
       allow get: if isValidId(txId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(txId) && isSignedIn() && isValidCreditTx(incoming()) && (incoming().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId) && isSignedIn() && isValidCreditTx(incoming()) && (
+        incoming().userId == request.auth.uid ||
+        isAdmin() ||
+        (
+          incoming().transactionType == 'JOB_APPLICATION_REFUND'
+          && incoming().amount > 0
+          && incoming().amount <= 10
+          && ('applicationId' in incoming())
+          && isValidId(incoming().applicationId)
+          && txId == 'cr_ref_' + incoming().applicationId
+          && exists(/databases/$(database)/documents/job_applications/$(incoming().applicationId))
+          && get(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data.creatorId == request.auth.uid
+          && get(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data.applicantId == incoming().userId
+          && get(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data.status == 'PENDING'
+          && getAfter(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data.status == 'REJECTED'
+          && getAfter(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data.tokenRefunded == true
+          && math.abs(
+            incoming().amount
+            - ('tokensUsed' in get(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data ? get(/databases/$(database)/documents/job_applications/$(incoming().applicationId)).data.tokensUsed : 1)
+          ) <= 0.001
+        )
+      );
       allow update, delete: if false;
     }
 
@@ -663,7 +721,13 @@ service cloud.firestore {
       allow create: if isValidId(appId) && isSignedIn() && isValidApplication(incoming()) && incoming().applicantId == request.auth.uid && incoming().status == 'PENDING';
       allow update: if isValidId(appId) && isSignedIn() && isValidApplication(incoming()) && (
         isAdmin() ||
-        (existing().creatorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allocationId', 'updatedAt']))
+        (
+          existing().creatorId == request.auth.uid
+          && existing().status == 'PENDING'
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'allocationId', 'tokenRefunded', 'refundAmount', 'refundedAt', 'updatedAt'
+          ])
+        )
       );
       allow delete: if isValidId(appId) && isAdmin();
     }

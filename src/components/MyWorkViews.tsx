@@ -202,7 +202,14 @@ export const MyApplicationsView: React.FC<{ onNavigate: (r: AppRoute) => void }>
                     <td className="px-4 py-3 font-medium text-slate-900">{a.jobTitle}</td>
                     <td className="px-4 py-3 text-slate-600 max-w-xs truncate">{a.coverNote || '—'}</td>
                     <td className="px-4 py-3 font-mono tabular-nums text-xs text-slate-500">{formatDateShort(a.createdAt)}</td>
-                    <td className="px-4 py-3"><StatusText status={a.status} /></td>
+                    <td className="px-4 py-3">
+                      <StatusText status={a.status} />
+                      {a.status === 'REJECTED' && a.tokenRefunded && (
+                        <p className="text-[11px] font-medium text-[#047857] mt-0.5">
+                          +{a.refundAmount ?? 1} token refunded
+                        </p>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -320,6 +327,23 @@ export const MyJobsCreatorView: React.FC<{ onNavigate: (r: AppRoute) => void }> 
     }
   };
 
+  const handleReject = async (app: JobApplication) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const refunded = await rejectApplicant(app.id, app.applicantId, app.jobTitle);
+      setNotice({
+        kind: 'success',
+        text: `Rejected ${app.applicantName}. Refunded ${refunded} application token${refunded === 1 ? '' : 's'} to their available balance.`,
+      });
+      await load();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Reject failed.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleApproveRelease = async (alloc: JobEscrowAllocation, deliv?: JobDeliverable) => {
     if (!account) return;
     setBusy(true);
@@ -428,8 +452,8 @@ export const MyJobsCreatorView: React.FC<{ onNavigate: (r: AppRoute) => void }> 
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void rejectApplicant(a.id, a.applicantId, a.jobTitle).then(load)}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                    onClick={() => void handleReject(a)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                   >
                     Reject
                   </button>

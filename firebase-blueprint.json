@@ -70,6 +70,7 @@
         "totalUsedPosting": { "type": "number" },
         "totalUsedAds": { "type": "number" },
         "lastMonthlyGrantMonth": { "type": "string", "maxLength": 16 },
+        "lastRefundAppId": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "availableCredits", "adLockedCredits", "totalReceived", "totalPurchased", "totalUsed", "updatedAt"]
@@ -80,11 +81,15 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
-        "transactionType": { "type": "string", "enum": ["NEW_ACCOUNT_CREDIT", "FREE_MONTHLY_CREDIT", "CREDIT_PURCHASE", "JOB_APPLICATION_DEDUCTION", "JOB_POSTING_DEDUCTION", "AD_CAMPAIGN_FUNDING", "AD_IMPRESSION_DEDUCTION", "AD_CREDIT_REFUND", "CAMPAIGN_EXTENSION", "PLATFORM_RETURN"] },
+        "transactionType": { "type": "string", "enum": ["NEW_ACCOUNT_CREDIT", "FREE_MONTHLY_CREDIT", "CREDIT_PURCHASE", "JOB_APPLICATION_DEDUCTION", "JOB_APPLICATION_REFUND", "JOB_POSTING_DEDUCTION", "AD_CAMPAIGN_FUNDING", "AD_IMPRESSION_DEDUCTION", "AD_CREDIT_REFUND", "CAMPAIGN_EXTENSION", "PLATFORM_RETURN"] },
         "amount": { "type": "number" },
         "valueKsh": { "type": "number" },
         "status": { "type": "string", "enum": ["COMPLETED", "PENDING", "FAILED"] },
         "reference": { "type": "string", "maxLength": 160 },
+        "applicationId": { "type": "string", "maxLength": 128 },
+        "jobTitle": { "type": "string", "maxLength": 140 },
+        "originalDeduction": { "type": "number" },
+        "statusNote": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "transactionType", "amount", "valueKsh", "status", "reference", "createdAt"]
@@ -184,6 +189,10 @@
         "coverNote": { "type": "string", "maxLength": 1500 },
         "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED"] },
         "allocationId": { "type": "string", "maxLength": 128 },
+        "tokensUsed": { "type": "number" },
+        "tokenRefunded": { "type": "boolean" },
+        "refundAmount": { "type": "number" },
+        "refundedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

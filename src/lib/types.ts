@@ -29,6 +29,7 @@ export type CreditTxType =
   | 'FREE_MONTHLY_CREDIT'
   | 'CREDIT_PURCHASE'
   | 'JOB_APPLICATION_DEDUCTION'
+  | 'JOB_APPLICATION_REFUND'
   | 'JOB_POSTING_DEDUCTION'
   | 'AD_CAMPAIGN_FUNDING'
   | 'AD_IMPRESSION_DEDUCTION'
@@ -92,6 +93,7 @@ export interface CreditWallet {
   totalUsedPosting: number;
   totalUsedAds: number;
   lastMonthlyGrantMonth: string;
+  lastRefundAppId?: string;
   updatedAt: string;
 }
 
@@ -103,6 +105,10 @@ export interface CreditTransaction {
   valueKsh: number;
   status: 'COMPLETED' | 'PENDING' | 'FAILED';
   reference: string;
+  applicationId?: string;
+  jobTitle?: string;
+  originalDeduction?: number;
+  statusNote?: string;
   createdAt: string;
 }
 
@@ -186,6 +192,10 @@ export interface JobApplication {
   coverNote: string;
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   allocationId: string;
+  tokensUsed?: number;
+  tokenRefunded?: boolean;
+  refundAmount?: number;
+  refundedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

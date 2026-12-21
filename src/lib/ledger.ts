@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   query,
   runTransaction,
@@ -707,6 +708,8 @@ export async function applyToJobAtomic(uid: string, job: Job, coverNote: string)
         coverNote: coverNote.trim().slice(0, 1500),
         status: 'PENDING',
         allocationId: '',
+        tokensUsed: 1,
+        tokenRefunded: false,
         createdAt: ts,
         updatedAt: ts,
       });
@@ -718,6 +721,9 @@ export async function applyToJobAtomic(uid: string, job: Job, coverNote: string)
         valueKsh: -CREDIT_VALUE_KSH,
         status: 'COMPLETED',
         reference: job.id.toUpperCase(),
+        applicationId: appId,
+        jobTitle: job.title.slice(0, 140),
+        originalDeduction: 1,
         createdAt: ts,
       });
 
@@ -821,19 +827,89 @@ export async function acceptApplicantAtomic(
   }
 }
 
-export async function rejectApplicant(appId: string, applicantId: string, jobTitle: string): Promise<void> {
+export async function rejectApplicant(
+  appId: string,
+  applicantId: string,
+  jobTitle: string,
+): Promise<number> {
   const ts = nowIso();
+  const refundTxId = `cr_ref_${appId}`;
+  let refundedTokens = 1;
+
   try {
-    await updateDoc(doc(db, 'job_applications', appId), { status: 'REJECTED', updatedAt: ts });
-    await setDoc(doc(db, 'notifications', makeId('ntf')), {
-      userId: applicantId,
-      title: 'Application Update',
-      body: `Your application for "${jobTitle}" was not selected this time.`,
-      category: 'JOB',
-      read: false,
-      createdAt: ts,
+    await runTransaction(db, async (tx) => {
+      const appRef = doc(db, 'job_applications', appId);
+      const appSnap = await tx.get(appRef);
+      if (!appSnap.exists()) throw new Error('Application not found.');
+
+      const appData = appSnap.data() as JobApplication;
+      if (appData.status !== 'PENDING') {
+        throw new Error('This application has already been reviewed.');
+      }
+      if (appData.tokenRefunded) {
+        throw new Error('Application token has already been refunded.');
+      }
+
+      const tokensToRefund = Number(appData.tokensUsed ?? 1);
+      if (!Number.isFinite(tokensToRefund) || tokensToRefund <= 0 || tokensToRefund > 10) {
+        throw new Error('Invalid application token count.');
+      }
+      refundedTokens = tokensToRefund;
+      const safeTitle = (appData.jobTitle || jobTitle || 'Job Application').slice(0, 140);
+      const refCode = (appData.jobId || appId).toUpperCase().slice(0, 160);
+      const targetApplicantId = appData.applicantId || applicantId;
+
+      tx.update(appRef, {
+        status: 'REJECTED',
+        tokenRefunded: true,
+        refundAmount: tokensToRefund,
+        refundedAt: ts,
+        updatedAt: ts,
+      });
+
+      // Use FieldValue.increment so the job creator can credit the applicant atomically
+      // without requiring read access to the applicant's private credit wallet.
+      tx.update(doc(db, 'credit_wallets', targetApplicantId), {
+        availableCredits: increment(tokensToRefund),
+        totalUsed: increment(-tokensToRefund),
+        totalUsedApplications: increment(-tokensToRefund),
+        lastRefundAppId: appId,
+        updatedAt: ts,
+      });
+
+      tx.set(doc(db, 'credit_transactions', refundTxId), {
+        userId: targetApplicantId,
+        transactionType: 'JOB_APPLICATION_REFUND',
+        amount: tokensToRefund,
+        valueKsh: roundKsh(tokensToRefund * CREDIT_VALUE_KSH),
+        status: 'COMPLETED',
+        reference: refCode,
+        applicationId: appId,
+        jobTitle: safeTitle,
+        originalDeduction: tokensToRefund,
+        statusNote: 'Refunded due to application rejection',
+        createdAt: ts,
+      });
+
+      tx.set(doc(db, 'notifications', makeId('ntf')), {
+        userId: targetApplicantId,
+        title: 'Application Rejected · Token Refunded',
+        body: `Your application for "${safeTitle}" was not selected. ${tokensToRefund} application token${tokensToRefund === 1 ? ' has' : 's have'} been refunded to your available balance.`,
+        category: 'JOB',
+        read: false,
+        createdAt: ts,
+      });
     });
+    return refundedTokens;
   } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('already been') ||
+        err.message.includes('not found') ||
+        err.message.includes('Invalid application token'))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `job_applications/${appId}`);
   }
 }

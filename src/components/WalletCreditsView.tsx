@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import {
   CREDIT_VALUE_KSH,
   formatDateTime,
   formatKsh,
 } from '../lib/constants.ts';
-import { db } from '../lib/firebase.ts';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
 import {
   calculateTransferEconomics,
   makeId,
@@ -255,38 +255,43 @@ export const CreditsView: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
 
-  const load = async () => {
-    if (!account) return;
-    const snap = await getDocs(
+  const uid = account?.uid;
+  useEffect(() => {
+    if (!uid) {
+      setTxs([]);
+      return;
+    }
+    const unsub = onSnapshot(
       query(
         collection(db, 'credit_transactions'),
-        where('userId', '==', account.uid),
+        where('userId', '==', uid),
         limit(60),
       ),
+      (snap) => {
+        setTxs(
+          snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }) as CreditTransaction)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+        );
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'credit_transactions');
+      },
     );
-    setTxs(
-      snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }) as CreditTransaction)
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
-    );
-  };
-
-  useEffect(() => {
-    void load();
-  }, [account?.uid]);
+    return () => unsub();
+  }, [uid]);
 
   const handleBuy = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!account) return;
+    if (!uid) return;
     setBusy(true);
     setNotice(null);
     try {
-      await purchaseCreditsAtomic(account.uid, Number(buyQty));
+      await purchaseCreditsAtomic(uid, Number(buyQty));
       setNotice({
         kind: 'success',
         text: `Purchased ${Math.floor(buyQty)} credits for ${formatKsh(Math.floor(buyQty) * CREDIT_VALUE_KSH)}.`,
       });
-      await load();
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Purchase failed.' });
     } finally {
@@ -356,8 +361,8 @@ export const CreditsView: React.FC = () => {
             <tr>
               <th className="text-left font-medium px-4 py-3">Date</th>
               <th className="text-left font-medium px-4 py-3">Event</th>
-              <th className="text-left font-medium px-4 py-3">Reference</th>
-              <th className="text-right font-medium px-4 py-3">Credits</th>
+              <th className="text-left font-medium px-4 py-3">Job / Reference</th>
+              <th className="text-right font-medium px-4 py-3">Tokens</th>
               <th className="text-right font-medium px-4 py-3">KSH Value</th>
               <th className="text-left font-medium px-4 py-3">Status</th>
             </tr>
@@ -368,18 +373,41 @@ export const CreditsView: React.FC = () => {
                 <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">No credit activity yet.</td>
               </tr>
             ) : (
-              txs.map((t) => (
-                <tr key={t.id}>
-                  <td className="px-4 py-3 font-mono tabular-nums text-xs text-slate-500">{formatDateTime(t.createdAt)}</td>
-                  <td className="px-4 py-3 text-xs font-medium text-slate-800">{t.transactionType.replace(/_/g, ' ')}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-500">{t.reference}</td>
-                  <td className={`px-4 py-3 text-right font-mono tabular-nums font-semibold ${t.amount >= 0 ? 'text-[#047857]' : 'text-slate-900'}`}>
-                    {t.amount >= 0 ? `+${t.amount}` : t.amount}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">{formatKsh(Math.abs(t.valueKsh))}</td>
-                  <td className="px-4 py-3"><StatusText status={t.status} /></td>
-                </tr>
-              ))
+              txs.map((t) => {
+                const isAppRefund = t.transactionType === 'JOB_APPLICATION_REFUND';
+                return (
+                  <tr key={t.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
+                      {formatDateTime(t.createdAt)}
+                    </td>
+                    <td className="px-4 py-3 text-xs font-medium text-slate-800 whitespace-nowrap">
+                      {t.transactionType.replace(/_/g, ' ')}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {t.jobTitle && <div className="font-medium text-slate-900">{t.jobTitle}</div>}
+                      <div className="font-mono text-slate-500">{t.reference}</div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      <div className={`font-semibold ${t.amount >= 0 ? 'text-[#047857]' : 'text-slate-900'}`}>
+                        {t.amount >= 0 ? `+${t.amount}` : t.amount}
+                      </div>
+                      {isAppRefund && (t.originalDeduction ?? 0) > 0 && (
+                        <div className="text-[11px] text-slate-500">Orig. deduction: -{t.originalDeduction}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                      {formatKsh(Math.abs(t.valueKsh))}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {t.statusNote ? (
+                        <span className="font-medium text-[#047857]">{t.statusNote}</span>
+                      ) : (
+                        <StatusText status={t.status} />
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
