@@ -126,13 +126,19 @@ const AppShell: React.FC = () => {
 
   const [route, setRoute] = useState<AppRoute>('home');
   const [jobSearch, setJobSearch] = useState('');
+  const [jobCategory, setJobCategory] = useState('ALL');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const handleNavigate = (nextRoute: AppRoute, search?: string) => {
+  const handleNavigate = (nextRoute: AppRoute, search?: string, category?: string) => {
     if (typeof search === 'string') {
       setJobSearch(search);
     } else if (nextRoute !== 'jobs' && nextRoute !== 'promoted') {
       setJobSearch('');
+    }
+    if (typeof category === 'string') {
+      setJobCategory(category);
+    } else if (nextRoute !== 'jobs' && nextRoute !== 'promoted') {
+      setJobCategory('ALL');
     }
     setRoute(nextRoute);
     setMobileMenuOpen(false);
@@ -224,17 +230,19 @@ const AppShell: React.FC = () => {
       case 'jobs':
         return (
           <JobsMarketView
-            key={`jobs-${jobSearch}`}
+            key={`jobs-${jobSearch}-${jobCategory}`}
             initialSearch={jobSearch}
+            initialCategory={jobCategory}
             onNavigate={handleNavigate}
           />
         );
       case 'promoted':
         return (
           <JobsMarketView
-            key={`promoted-${jobSearch}`}
+            key={`promoted-${jobSearch}-${jobCategory}`}
             promotedOnly
             initialSearch={jobSearch}
+            initialCategory={jobCategory}
             onNavigate={handleNavigate}
           />
         );

@@ -31,18 +31,23 @@ import {
   SIGNUP_FREE_CREDITS,
   WALLET_TRANSFER_FEE_RATE,
 } from './constants.ts';
+import { JOB_CATEGORIES } from './categories.ts';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
 import type {
   AdCampaign,
   CashTransaction,
   CreditWallet,
   Dispute,
+  ExperienceLevel,
   FeeType,
   FundingProvider,
   Job,
   JobApplication,
+  JobCategoryRecord,
   JobDeliverable,
   JobEscrowAllocation,
+  JobUrgency,
+  LocationType,
   PlatformPublicState,
   ProviderApplication,
   RevenueTransaction,
@@ -301,6 +306,7 @@ export async function updateUserProfile(
     bio: string;
     skills: string[];
     experience: string;
+    location?: string;
     portfolioUrl: string;
   },
 ): Promise<void> {
@@ -310,6 +316,7 @@ export async function updateUserProfile(
       bio: patch.bio.trim().slice(0, 1000),
       skills: patch.skills.slice(0, 20),
       experience: patch.experience.trim().slice(0, 1000),
+      location: (patch.location || '').trim().slice(0, 100),
       portfolioUrl: patch.portfolioUrl.trim().slice(0, 300),
       updatedAt: nowIso(),
     });
@@ -424,17 +431,25 @@ export interface PublishJobInput {
   title: string;
   category: string;
   subcategory: string;
+  jobType?: string;
   workMode: WorkMode;
+  locationType?: LocationType;
   description: string;
   instructions: string;
   requiredSkills: string[];
+  experienceLevel?: ExperienceLevel;
+  requiredTools?: string;
   location: string;
+  expectedCompletionTime?: string;
+  paymentType?: string;
+  urgency?: JobUrgency;
   paymentPerWorker: number;
   workersRequired: number;
   deadline: string;
   applicationDeadline: string;
   requirements: string;
   evidenceRequirements: string;
+  requiredAttachmentsNote?: string;
   imageUrl: string;
   attachments: UnifiedAttachment[];
   asDraft?: boolean;
@@ -637,13 +652,22 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
         creatorId: uid,
         creatorName: user.fullName || '',
         title: (input.title || '').trim().slice(0, 140),
-        category: input.category || '',
-        subcategory: input.subcategory || input.category || '',
+        category: (input.category || '').trim().slice(0, 80),
+        subcategory: (input.subcategory || input.category || '').trim().slice(0, 80),
+        jobType: (input.jobType || input.subcategory || input.category || '').trim().slice(0, 120),
         workMode: input.workMode,
+        locationType:
+          input.locationType ||
+          (input.workMode === 'OFFLINE' ? 'PHYSICAL' : input.workMode === 'HYBRID' ? 'HYBRID' : 'REMOTE'),
         description: (input.description || '').trim().slice(0, 4000),
         instructions: (input.instructions || '').trim().slice(0, 3000),
-        requiredSkills: (input.requiredSkills || []).slice(0, 15),
-        location: input.location || '',
+        requiredSkills: (input.requiredSkills || []).map((s) => s.trim()).filter(Boolean).slice(0, 15),
+        experienceLevel: input.experienceLevel || 'ANY',
+        requiredTools: (input.requiredTools || '').trim().slice(0, 500),
+        location: (input.location || '').trim().slice(0, 100),
+        expectedCompletionTime: (input.expectedCompletionTime || '').trim().slice(0, 60),
+        paymentType: (input.paymentType || 'Fixed Escrow (Per Worker)').trim().slice(0, 80),
+        urgency: input.urgency || 'STANDARD',
         paymentPerWorker: roundKsh(input.paymentPerWorker),
         workersRequired: Math.floor(input.workersRequired),
         acceptedCount: 0,
@@ -656,6 +680,7 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
         applicationDeadline: input.applicationDeadline || input.deadline || '',
         requirements: (input.requirements || '').trim().slice(0, 1500),
         evidenceRequirements: (input.evidenceRequirements || '').trim().slice(0, 1500),
+        requiredAttachmentsNote: (input.requiredAttachmentsNote || '').trim().slice(0, 500),
         imageUrl: input.imageUrl || '',
         attachments: sanitizeAttachments(input.attachments),
         status: input.asDraft ? 'DRAFT' : 'PUBLISHED',
@@ -2864,6 +2889,30 @@ export async function deleteLaunchDemoJobs(): Promise<{
     return { jobsDeleted: demoDocs.length, relatedDocsDeleted };
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, 'jobs');
+  }
+}
+
+export async function syncJobCategoriesCatalog(): Promise<number> {
+  try {
+    const ts = nowIso();
+    const batch = writeBatch(db);
+    for (const cat of JOB_CATEGORIES) {
+      const ref = doc(db, 'job_categories', cat.id);
+      const record: JobCategoryRecord = {
+        id: cat.id,
+        category: cat.name,
+        group: cat.defaultWorkMode,
+        subcategories: cat.subcategories.map((s) => s.name),
+        defaultWorkMode: cat.defaultWorkMode,
+        defaultLocationType: cat.defaultLocationType,
+        updatedAt: ts,
+      };
+      batch.set(ref, record, { merge: true });
+    }
+    await batch.commit();
+    return JOB_CATEGORIES.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'job_categories');
   }
 }
 

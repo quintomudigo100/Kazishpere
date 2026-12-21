@@ -13,6 +13,7 @@ import ffmpeg from 'fluent-ffmpeg';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import multer from 'multer';
+import { GoogleGenAI } from '@google/genai';
 import path from 'path';
 import sharp from 'sharp';
 import { fileURLToPath } from 'url';
@@ -997,6 +998,157 @@ app.delete('/api/uploads/:fileId', requireAuth, async (req: AuthedRequest, res: 
   delete mediaIndex[fileId];
   await saveIndex();
   res.json({ deleted: true, id: fileId });
+});
+
+// ---- AI Smart Job Matching (/api/jobs/smart-match) ----
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+interface SmartMatchProfileInput {
+  skills?: string[];
+  bio?: string;
+  experience?: string;
+  location?: string;
+  jobsCompleted?: number;
+  rating?: number;
+  completedCategories?: string[];
+}
+
+interface SmartMatchJobInput {
+  id: string;
+  title: string;
+  category: string;
+  subcategory?: string;
+  workMode: string;
+  locationType?: string;
+  location: string;
+  requiredSkills?: string[];
+  experienceLevel?: string;
+  urgency?: string;
+  paymentPerWorker: number;
+  expectedCompletionTime?: string;
+}
+
+app.post('/api/jobs/smart-match', express.json({ limit: '256kb' }), requireAuth, async (req: AuthedRequest, res: Response) => {
+  const body = (req.body || {}) as {
+    profile?: SmartMatchProfileInput;
+    jobs?: SmartMatchJobInput[];
+  };
+  const jobs = Array.isArray(body.jobs) ? body.jobs.slice(0, 25) : [];
+  if (jobs.length === 0) {
+    res.json({ source: 'heuristic', matches: [] });
+    return;
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.json({ source: 'heuristic', matches: [] });
+    return;
+  }
+
+  try {
+    const profile = body.profile || {};
+    const sanitizedProfile = {
+      skills: Array.isArray(profile.skills) ? profile.skills.slice(0, 20) : [],
+      bio: String(profile.bio || '').slice(0, 400),
+      experience: String(profile.experience || '').slice(0, 400),
+      location: String(profile.location || 'Remote (Kenya)').slice(0, 80),
+      jobsCompleted: Number(profile.jobsCompleted || 0),
+      rating: Number(profile.rating || 5),
+      completedCategories: Array.isArray(profile.completedCategories)
+        ? profile.completedCategories.slice(0, 15)
+        : [],
+    };
+    const sanitizedJobs = jobs.map((j) => ({
+      id: String(j.id).slice(0, 80),
+      title: String(j.title || '').slice(0, 120),
+      category: String(j.category || '').slice(0, 80),
+      subcategory: String(j.subcategory || '').slice(0, 80),
+      workMode: String(j.workMode || 'ONLINE').slice(0, 24),
+      locationType: String(j.locationType || '').slice(0, 24),
+      location: String(j.location || '').slice(0, 80),
+      requiredSkills: Array.isArray(j.requiredSkills) ? j.requiredSkills.slice(0, 12) : [],
+      experienceLevel: String(j.experienceLevel || 'ANY').slice(0, 24),
+      urgency: String(j.urgency || 'STANDARD').slice(0, 24),
+      paymentPerWorker: Number(j.paymentPerWorker || 0),
+      expectedCompletionTime: String(j.expectedCompletionTime || '').slice(0, 60),
+    }));
+
+    const schema = {
+      type: 'object',
+      properties: {
+        matches: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              jobId: { type: 'string' },
+              aiBoostScore: { type: 'number' },
+              summary: { type: 'string' },
+            },
+            required: ['jobId', 'aiBoostScore', 'summary'],
+          },
+        },
+      },
+      required: ['matches'],
+    };
+
+    const prompt = [
+      'Score each job from 0 to 100 for this KaziSphere job seeker based on:',
+      '1) Required skills and category/subcategory fit',
+      '2) Previous completed jobs and category track record',
+      '3) Rating & experience level fit',
+      '4) Location & remote/physical/hybrid availability',
+      'Return a concise 1-sentence reason (max 14 words) per job.',
+      `Seeker profile: ${JSON.stringify(sanitizedProfile)}`,
+      `Candidate jobs: ${JSON.stringify(sanitizedJobs)}`,
+    ].join('\n');
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: prompt,
+      system_instruction:
+        'You are the KaziSphere job matching engine. Be objective, accurate to skills and location, and strictly return valid JSON matching the schema.',
+      generation_config: {
+        thinking_level: 'low',
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema,
+      },
+      store: false,
+    });
+
+    const rawText = (interaction as { output_text?: string }).output_text || '';
+    const parsed = JSON.parse(rawText) as {
+      matches?: { jobId?: string; aiBoostScore?: number; summary?: string }[];
+    };
+    const matches = Array.isArray(parsed.matches)
+      ? parsed.matches
+          .filter((m) => typeof m.jobId === 'string')
+          .map((m) => ({
+            jobId: String(m.jobId),
+            aiBoostScore: Math.max(0, Math.min(100, Math.round(Number(m.aiBoostScore || 0)))),
+            summary: String(m.summary || '').slice(0, 160),
+          }))
+      : [];
+
+    res.json({ source: 'gemini', matches });
+  } catch (err) {
+    console.warn('[smart-match] Gemini fallback to heuristic:', err instanceof Error ? err.message : err);
+    res.json({ source: 'heuristic', matches: [] });
+  }
 });
 
 async function startServer() {

@@ -1,30 +1,67 @@
 import React, { useMemo, useState } from 'react';
+import { Plus, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import {
-  formatKsh,
-  getCategoryImage,
-  KENYAN_LOCATIONS,
-  OFFLINE_CATEGORIES,
-  ONLINE_CATEGORIES,
-  SOCIAL_MEDIA_CATEGORIES,
-} from '../lib/constants.ts';
+  CATEGORY_NAMES,
+  COMPLETION_DURATIONS,
+  EXPERIENCE_LEVELS,
+  getCategorySpec,
+  getJobTypeBlueprint,
+  getSubcategoriesForCategory,
+  PAYMENT_TYPES,
+  URGENCY_OPTIONS,
+} from '../lib/categories.ts';
+import { formatKsh, getCategoryImage, KENYAN_LOCATIONS } from '../lib/constants.ts';
 import { calculateJobEconomics, publishJobAtomic } from '../lib/ledger.ts';
 import { bindMediaFiles } from '../lib/upload.ts';
-import type { AppRoute, UnifiedAttachment, WorkMode } from '../lib/types.ts';
+import type {
+  AppRoute,
+  ExperienceLevel,
+  JobUrgency,
+  LocationType,
+  UnifiedAttachment,
+  WorkMode,
+} from '../lib/types.ts';
 import { UnifiedAttachmentUploader } from './AudioModule.tsx';
 import { InlineNotice, Modal, SectionHeader } from './ui.tsx';
 
+function workModeToLocationType(mode: WorkMode): LocationType {
+  if (mode === 'OFFLINE') return 'PHYSICAL';
+  if (mode === 'HYBRID') return 'HYBRID';
+  return 'REMOTE';
+}
+
 export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({ onNavigate }) => {
   const { account, creditWallet } = useAuth();
+  const initialCategory = CATEGORY_NAMES[0];
+  const initialSubs = getSubcategoriesForCategory(initialCategory);
+  const initialNode = initialSubs[0];
+
   const [title, setTitle] = useState('');
-  const [workMode, setWorkMode] = useState<WorkMode>('ONLINE');
-  const [category, setCategory] = useState(ONLINE_CATEGORIES[0]);
+  const [category, setCategory] = useState(initialCategory);
+  const [subcategory, setSubcategory] = useState(initialNode?.name || 'Software Development');
+  const [workMode, setWorkMode] = useState<WorkMode>(initialNode?.defaultWorkMode || 'ONLINE');
+  const [locationType, setLocationType] = useState<LocationType>(initialNode?.locationType || 'REMOTE');
   const [location, setLocation] = useState('Remote (Kenya)');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
-  const [skillsInput, setSkillsInput] = useState('');
+  const [requiredSkills, setRequiredSkills] = useState<string[]>(initialNode?.skillsRequired.slice(0, 3) || []);
+  const [skillDraft, setSkillDraft] = useState('');
+  const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(
+    initialNode?.defaultExperienceLevel || 'INTERMEDIATE',
+  );
+  const [requiredTools, setRequiredTools] = useState(initialNode?.defaultTools || '');
+  const [toolsTouched, setToolsTouched] = useState(false);
+  const [expectedCompletionTime, setExpectedCompletionTime] = useState<string>(
+    initialNode?.defaultDuration || COMPLETION_DURATIONS[2],
+  );
+  const [urgency, setUrgency] = useState<JobUrgency>('STANDARD');
+  const [paymentType, setPaymentType] = useState<string>(initialNode?.paymentType || PAYMENT_TYPES[0]);
   const [requirements, setRequirements] = useState('');
-  const [evidenceRequirements, setEvidenceRequirements] = useState('');
+  const [evidenceRequirements, setEvidenceRequirements] = useState(
+    initialNode?.requiredAttachments || '',
+  );
+  const [evidenceTouched, setEvidenceTouched] = useState(false);
   const [paymentPerWorker, setPaymentPerWorker] = useState(500);
   const [workersRequired, setWorkersRequired] = useState(5);
   const [deadline, setDeadline] = useState(
@@ -35,12 +72,96 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
 
-  const categories =
-    workMode === 'ONLINE'
-      ? ONLINE_CATEGORIES
-      : workMode === 'OFFLINE'
-        ? OFFLINE_CATEGORIES
-        : SOCIAL_MEDIA_CATEGORIES;
+  const subcategories = useMemo(() => getSubcategoriesForCategory(category), [category]);
+  const activeBlueprint = useMemo(
+    () => getJobTypeBlueprint(category, subcategory),
+    [category, subcategory],
+  );
+
+  const groupedSubcategories = useMemo(() => {
+    const hasGroups = subcategories.some((s) => Boolean(s.group));
+    if (!hasGroups) return { grouped: false as const, flat: subcategories };
+    const map = new Map<string, typeof subcategories>();
+    for (const sub of subcategories) {
+      const key = sub.group || 'General';
+      const arr = map.get(key) || [];
+      arr.push(sub);
+      map.set(key, arr);
+    }
+    return { grouped: true as const, groups: Array.from(map.entries()) };
+  }, [subcategories]);
+
+  const applyBlueprintDefaults = (nextCategory: string, nextSubcategory: string) => {
+    const spec = getCategorySpec(nextCategory);
+    const bp = getJobTypeBlueprint(nextCategory, nextSubcategory);
+    const nextMode = bp?.defaultWorkMode || spec?.defaultWorkMode || 'ONLINE';
+    const nextLocType = bp?.locationType || spec?.defaultLocationType || workModeToLocationType(nextMode);
+    setWorkMode(nextMode);
+    setLocationType(nextLocType);
+    if (nextLocType === 'REMOTE') {
+      setLocation('Remote (Kenya)');
+    } else if (nextLocType === 'HYBRID') {
+      setLocation('Hybrid (Kenya)');
+    } else if (location === 'Remote (Kenya)' || location === 'Hybrid (Kenya)') {
+      setLocation('Nairobi');
+    }
+    if (bp) {
+      setExperienceLevel(bp.defaultExperienceLevel);
+      setPaymentType(bp.paymentType);
+      setExpectedCompletionTime(bp.defaultDuration);
+      if (!toolsTouched) setRequiredTools(bp.defaultTools);
+      if (!evidenceTouched) setEvidenceRequirements(bp.requiredAttachments);
+      setRequiredSkills(bp.skillsRequired.slice(0, 4));
+    }
+  };
+
+  const handleCategoryChange = (nextCategory: string) => {
+    setCategory(nextCategory);
+    const subs = getSubcategoriesForCategory(nextCategory);
+    const firstSub = subs[0]?.name || nextCategory;
+    setSubcategory(firstSub);
+    applyBlueprintDefaults(nextCategory, firstSub);
+  };
+
+  const handleSubcategoryChange = (nextSubcategory: string) => {
+    setSubcategory(nextSubcategory);
+    applyBlueprintDefaults(category, nextSubcategory);
+  };
+
+  const handleWorkModeChange = (nextMode: WorkMode) => {
+    setWorkMode(nextMode);
+    const nextLocType = workModeToLocationType(nextMode);
+    setLocationType(nextLocType);
+    if (nextLocType === 'REMOTE') {
+      setLocation('Remote (Kenya)');
+    } else if (nextLocType === 'HYBRID') {
+      setLocation('Hybrid (Kenya)');
+    } else if (location === 'Remote (Kenya)' || location === 'Hybrid (Kenya)') {
+      setLocation('Nairobi');
+    }
+  };
+
+  const addSkillTag = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    setRequiredSkills((prev) => {
+      if (prev.length >= 15) return prev;
+      if (prev.some((s) => s.toLowerCase() === clean.toLowerCase())) return prev;
+      return [...prev, clean];
+    });
+  };
+
+  const handleAddSkillFromDraft = () => {
+    if (!skillDraft.trim()) return;
+    for (const part of skillDraft.split(',')) {
+      addSkillTag(part);
+    }
+    setSkillDraft('');
+  };
+
+  const removeSkillTag = (skill: string) => {
+    setRequiredSkills((prev) => prev.filter((s) => s !== skill));
+  };
 
   const econ = useMemo(
     () => calculateJobEconomics(Number(paymentPerWorker), Number(workersRequired)),
@@ -63,25 +184,36 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
     setBusy(true);
     setNotice(null);
     try {
+      const pendingSkills = skillDraft
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const mergedSkills = Array.from(new Set([...requiredSkills, ...pendingSkills])).slice(0, 15);
+
       const jobId = await publishJobAtomic(account.uid, {
         title,
         category,
-        subcategory: category,
+        subcategory,
+        jobType: activeBlueprint?.jobType || `${subcategory} Assignment`,
         workMode,
+        locationType,
         description,
         instructions,
-        requiredSkills: skillsInput
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-        location,
+        requiredSkills: mergedSkills,
+        experienceLevel,
+        requiredTools: requiredTools.trim(),
+        location: location.trim() || 'Remote (Kenya)',
+        expectedCompletionTime,
+        paymentType,
+        urgency,
         paymentPerWorker: Number(paymentPerWorker),
         workersRequired: Math.floor(Number(workersRequired)),
         deadline,
         applicationDeadline: deadline,
         requirements,
         evidenceRequirements,
-        imageUrl: getCategoryImage(category, workMode),
+        requiredAttachmentsNote: activeBlueprint?.requiredAttachments || '',
+        imageUrl: getCategoryImage(category, workMode, subcategory),
         attachments,
         asDraft,
       });
@@ -112,7 +244,7 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
     <div className="space-y-6">
       <SectionHeader
         title="Create Job"
-        description="Full job budget plus the 2% posting fee and 1 credit are deducted atomically when publishing."
+        description="Classify opportunities across all 20 KaziSphere categories. Full job budget plus the 2% posting fee and 1 credit are deducted atomically when publishing."
       />
 
       {notice && <InlineNotice kind={notice.kind} message={notice.text} onDismiss={() => setNotice(null)} />}
@@ -126,68 +258,156 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Social Media Promotion Task or Voice-Over Recording"
+                placeholder="e.g. React Frontend Developer, Nairobi Plumbing Installation, or Swahili Voice-Over"
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#047857]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Work Type</label>
-              <select
-                value={workMode}
-                onChange={(e) => {
-                  const m = e.target.value as WorkMode;
-                  setWorkMode(m);
-                  setCategory(
-                    m === 'ONLINE'
-                      ? ONLINE_CATEGORIES[0]
-                      : m === 'OFFLINE'
-                        ? OFFLINE_CATEGORIES[0]
-                        : SOCIAL_MEDIA_CATEGORIES[0],
-                  );
-                }}
-                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="ONLINE">Online Freelance</option>
-                <option value="SOCIAL_MEDIA">Social Media (Legitimate Only)</option>
-                <option value="OFFLINE">Offline Short Task</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Category</label>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Job Category (20 Sectors)</label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                onChange={(e) => handleCategoryChange(e.target.value)}
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
               >
-                {categories.map((c) => (
-                  <option key={c} value={c}>{c}</option>
+                {CATEGORY_NAMES.map((catName) => (
+                  <option key={catName} value={catName}>
+                    {catName}
+                  </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Location</label>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Subcategory</label>
               <select
+                value={subcategory}
+                onChange={(e) => handleSubcategoryChange(e.target.value)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+              >
+                {groupedSubcategories.grouped
+                  ? groupedSubcategories.groups.map(([groupName, nodes]) => (
+                      <optgroup key={groupName} label={groupName}>
+                        {nodes.map((node) => (
+                          <option key={node.name} value={node.name}>
+                            {node.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))
+                  : groupedSubcategories.flat.map((node) => (
+                      <option key={node.name} value={node.name}>
+                        {node.name}
+                      </option>
+                    ))}
+              </select>
+            </div>
+
+            {activeBlueprint && (
+              <div className="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+                <span>
+                  <strong className="text-slate-800">Job Type:</strong> {activeBlueprint.jobType}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <strong className="text-slate-800">Default Mode:</strong> {activeBlueprint.locationType}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <strong className="text-slate-800">Suggested Proof:</strong> {activeBlueprint.requiredAttachments}
+                </span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Work Arrangement</label>
+              <select
+                value={workMode}
+                onChange={(e) => handleWorkModeChange(e.target.value as WorkMode)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+              >
+                <option value="ONLINE">Online (Remote)</option>
+                <option value="OFFLINE">Offline (Physical On-Site)</option>
+                <option value="HYBRID">Hybrid (Remote + On-Site)</option>
+                <option value="SOCIAL_MEDIA">Social Media (Legitimate Only)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Job Location</label>
+              <input
+                type="text"
+                list="create-job-locations"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
+                placeholder="Select or enter town/city"
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+              />
+              <datalist id="create-job-locations">
+                {KENYAN_LOCATIONS.map((l) => (
+                  <option key={l} value={l} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Required Experience Level</label>
+              <select
+                value={experienceLevel}
+                onChange={(e) => setExperienceLevel(e.target.value as ExperienceLevel)}
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
               >
-                {KENYAN_LOCATIONS.map((l) => (
-                  <option key={l} value={l}>{l}</option>
+                {EXPERIENCE_LEVELS.map((lvl) => (
+                  <option key={lvl.value} value={lvl.value}>
+                    {lvl.label}
+                  </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Completion Deadline</label>
-              <input
-                type="date"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"
-              />
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Payment Method</label>
+              <select
+                value={paymentType}
+                onChange={(e) => setPaymentType(e.target.value)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+              >
+                {PAYMENT_TYPES.map((pt) => (
+                  <option key={pt} value={pt}>
+                    {pt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Expected Completion Time</label>
+              <select
+                value={expectedCompletionTime}
+                onChange={(e) => setExpectedCompletionTime(e.target.value)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+              >
+                {COMPLETION_DURATIONS.map((dur) => (
+                  <option key={dur} value={dur}>
+                    {dur}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Job Urgency</label>
+              <select
+                value={urgency}
+                onChange={(e) => setUrgency(e.target.value as JobUrgency)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+              >
+                {URGENCY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -213,6 +433,96 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm font-mono tabular-nums"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Completion Deadline</label>
+              <input
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Required Tools / Equipment</label>
+              <input
+                type="text"
+                value={requiredTools}
+                onChange={(e) => {
+                  setToolsTouched(true);
+                  setRequiredTools(e.target.value);
+                }}
+                placeholder="e.g. Laptop, plumbing wrench kit, smartphone camera"
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+          </div>
+
+          {/* Interactive Skill Tags */}
+          <div className="space-y-2 border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-800">
+                Required Skill Tags ({requiredSkills.length}/15)
+              </label>
+              {activeBlueprint && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500">Suggested:</span>
+                  {activeBlueprint.skillsRequired
+                    .filter((s) => !requiredSkills.some((r) => r.toLowerCase() === s.toLowerCase()))
+                    .map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        onClick={() => addSkillTag(sug)}
+                        className="text-[11px] font-medium text-[#047857] hover:underline cursor-pointer"
+                      >
+                        + {sug}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={skillDraft}
+                onChange={(e) => setSkillDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    handleAddSkillFromDraft();
+                  }
+                }}
+                placeholder="Type a skill and press Enter (e.g. React, Plumbing, Swahili)"
+                className="flex-1 h-9 px-3 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#047857]"
+              />
+              <button
+                type="button"
+                onClick={handleAddSkillFromDraft}
+                className="inline-flex items-center gap-1 px-3 h-9 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+            </div>
+
+            {requiredSkills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {requiredSkills.map((skill) => (
+                  <button
+                    key={skill}
+                    type="button"
+                    onClick={() => removeSkillTag(skill)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-800 hover:border-red-300 hover:text-red-700 cursor-pointer"
+                    title="Remove skill tag"
+                  >
+                    <span>{skill}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
@@ -239,22 +549,25 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Required Skills (comma separated)</label>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Additional Eligibility Notes</label>
               <input
                 type="text"
-                value={skillsInput}
-                onChange={(e) => setSkillsInput(e.target.value)}
-                placeholder="React, Swahili, Audio editing"
+                value={requirements}
+                onChange={(e) => setRequirements(e.target.value)}
+                placeholder="e.g. Portfolio link, valid license, safety boots"
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Evidence Requirements</label>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Evidence / Proof Requirements</label>
               <input
                 type="text"
                 value={evidenceRequirements}
-                onChange={(e) => setEvidenceRequirements(e.target.value)}
-                placeholder="MP3 audio, screenshots, live URL"
+                onChange={(e) => {
+                  setEvidenceTouched(true);
+                  setEvidenceRequirements(e.target.value);
+                }}
+                placeholder="MP3 audio, before/after photos, PDF report, live URL"
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"
               />
             </div>
@@ -375,6 +688,9 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
         title="Job Escrow Confirmation"
       >
         <div className="space-y-4">
+          <div className="text-xs text-slate-600">
+            {category} · {subcategory} · {locationType} · {location}
+          </div>
           <div className="space-y-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg p-4 bg-slate-50">
             <div className="flex justify-between">
               <span className="font-sans text-slate-600">Payment per worker</span>

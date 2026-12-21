@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext.tsx';
-import { formatDateTime, formatKsh } from '../lib/constants.ts';
+import { formatDateTime, formatKsh, KENYAN_LOCATIONS } from '../lib/constants.ts';
 import { db } from '../lib/firebase.ts';
 import { markNotificationRead, sendPrivateMessage, updateUserProfile } from '../lib/ledger.ts';
 import type { AppNotification, ChatMessage, JobEscrowAllocation } from '../lib/types.ts';
@@ -215,6 +215,7 @@ export const ProfileView: React.FC = () => {
   const [bio, setBio] = useState(account?.bio || '');
   const [skills, setSkills] = useState((account?.skills || []).join(', '));
   const [experience, setExperience] = useState(account?.experience || '');
+  const [location, setLocation] = useState(account?.location || '');
   const [portfolioUrl, setPortfolioUrl] = useState(account?.portfolioUrl || '');
   const [saved, setSaved] = useState('');
 
@@ -224,6 +225,7 @@ export const ProfileView: React.FC = () => {
     setBio(account.bio || '');
     setSkills((account.skills || []).join(', '));
     setExperience(account.experience || '');
+    setLocation(account.location || '');
     setPortfolioUrl(account.portfolioUrl || '');
   }, [account?.uid]);
 
@@ -235,9 +237,10 @@ export const ProfileView: React.FC = () => {
       bio,
       skills: skills.split(',').map((s) => s.trim()).filter(Boolean),
       experience,
+      location: location.trim(),
       portfolioUrl,
     });
-    setSaved('Profile saved.');
+    setSaved('Profile saved. Smart job matching will use your updated skills and location.');
   };
 
   return (
@@ -260,12 +263,28 @@ export const ProfileView: React.FC = () => {
           <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
         </div>
         <div>
+          <label className="block text-xs font-semibold mb-1">Location / Availability</label>
+          <input
+            type="text"
+            list="profile-kenyan-locations"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="e.g. Nairobi, Mombasa, Remote (Kenya)"
+            className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"
+          />
+          <datalist id="profile-kenyan-locations">
+            {KENYAN_LOCATIONS.map((loc) => (
+              <option key={loc} value={loc} />
+            ))}
+          </datalist>
+        </div>
+        <div>
           <label className="block text-xs font-semibold mb-1">Biography</label>
           <textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
         </div>
         <div>
           <label className="block text-xs font-semibold mb-1">Skills (comma separated)</label>
-          <input type="text" value={skills} onChange={(e) => setSkills(e.target.value)} className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input type="text" value={skills} onChange={(e) => setSkills(e.target.value)} placeholder="React, Plumbing, Swahili Voice-Over, Bookkeeping" className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
         </div>
         <div>
           <label className="block text-xs font-semibold mb-1">Experience</label>

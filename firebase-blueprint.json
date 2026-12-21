@@ -37,6 +37,7 @@
         "bio": { "type": "string", "maxLength": 1000 },
         "skills": { "type": "array" },
         "experience": { "type": "string", "maxLength": 1000 },
+        "location": { "type": "string", "maxLength": 100 },
         "portfolioUrl": { "type": "string", "maxLength": 300 },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -104,11 +105,18 @@
         "title": { "type": "string", "maxLength": 140 },
         "category": { "type": "string", "maxLength": 80 },
         "subcategory": { "type": "string", "maxLength": 80 },
-        "workMode": { "type": "string", "enum": ["ONLINE", "OFFLINE", "SOCIAL_MEDIA"] },
+        "jobType": { "type": "string", "maxLength": 120 },
+        "workMode": { "type": "string", "enum": ["ONLINE", "OFFLINE", "SOCIAL_MEDIA", "HYBRID"] },
+        "locationType": { "type": "string", "enum": ["REMOTE", "PHYSICAL", "HYBRID"] },
         "description": { "type": "string", "maxLength": 4000 },
         "instructions": { "type": "string", "maxLength": 3000 },
         "requiredSkills": { "type": "array" },
+        "experienceLevel": { "type": "string", "enum": ["ANY", "ENTRY", "INTERMEDIATE", "EXPERT"] },
+        "requiredTools": { "type": "string", "maxLength": 500 },
         "location": { "type": "string", "maxLength": 100 },
+        "expectedCompletionTime": { "type": "string", "maxLength": 60 },
+        "paymentType": { "type": "string", "maxLength": 80 },
+        "urgency": { "type": "string", "enum": ["STANDARD", "URGENT", "IMMEDIATE"] },
         "paymentPerWorker": { "type": "number" },
         "workersRequired": { "type": "number" },
         "acceptedCount": { "type": "number" },
@@ -121,6 +129,7 @@
         "applicationDeadline": { "type": "string", "maxLength": 40 },
         "requirements": { "type": "string", "maxLength": 1500 },
         "evidenceRequirements": { "type": "string", "maxLength": 1500 },
+        "requiredAttachmentsNote": { "type": "string", "maxLength": 500 },
         "imageUrl": { "type": "string", "maxLength": 400 },
         "attachments": { "type": "array" },
         "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED", "PAUSED", "CLOSED", "CANCELLED"] },
@@ -523,6 +532,20 @@
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "user_id", "upload_type", "access_scope", "file_name", "file_url", "file_format", "mime_type", "kind", "file_size", "scan_status", "created_at"]
+    },
+    "JobCategory": {
+      "title": "JobCategory",
+      "description": "Structured job category taxonomy mapping Categories to Subcategories and default Job Type blueprints.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 80 },
+        "subcategories": { "type": "array" },
+        "defaultWorkMode": { "type": "string", "enum": ["ONLINE", "OFFLINE", "SOCIAL_MEDIA", "HYBRID"] },
+        "defaultLocationType": { "type": "string", "enum": ["REMOTE", "PHYSICAL", "HYBRID"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "subcategories", "defaultWorkMode", "defaultLocationType", "updatedAt"]
     }
   },
   "firestore": {
@@ -533,6 +556,7 @@
     "/credit_wallets/{uid}": { "schema": { "$ref": "#/entities/CreditWallet" }, "description": "Shared credit wallet per user" },
     "/credit_transactions/{txId}": { "schema": { "$ref": "#/entities/CreditTransaction" }, "description": "User credit ledger history" },
     "/jobs/{jobId}": { "schema": { "$ref": "#/entities/Job" }, "description": "Published and draft marketplace jobs" },
+    "/job_categories/{categoryId}": { "schema": { "$ref": "#/entities/JobCategory" }, "description": "Structured job category & subcategory taxonomy" },
     "/job_escrows/{escrowId}": { "schema": { "$ref": "#/entities/JobEscrow" }, "description": "Job escrow pool balances" },
     "/job_escrow_allocations/{allocationId}": { "schema": { "$ref": "#/entities/JobEscrowAllocation" }, "description": "Per-worker escrow slots" },
     "/job_applications/{appId}": { "schema": { "$ref": "#/entities/JobApplication" }, "description": "Worker applications" },

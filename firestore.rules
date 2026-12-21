@@ -68,7 +68,7 @@ service cloud.firestore {
           'kshBalance', 'lockedKsh', 'jobEscrowTotal', 'fundingEscrowTotal',
           'totalEarningsGross', 'totalFeesPaid', 'totalEarningsNet', 'totalSpent',
           'jobsCompleted', 'jobsCreated', 'jobsApplied', 'jobsAccepted', 'rating',
-          'bio', 'skills', 'experience', 'portfolioUrl', 'photoUrl', 'createdAt', 'updatedAt'
+          'bio', 'skills', 'experience', 'location', 'portfolioUrl', 'photoUrl', 'createdAt', 'updatedAt'
         ])
         && isValidId(d.uid)
         && validReqStr(d.email, 160)
@@ -92,6 +92,7 @@ service cloud.firestore {
         && (!('bio' in d) || validStr(d.bio, 1000))
         && (!('skills' in d) || (d.skills is list && d.skills.size() <= 20))
         && (!('experience' in d) || validStr(d.experience, 1000))
+        && (!('location' in d) || validStr(d.location, 100))
         && (!('portfolioUrl' in d) || validStr(d.portfolioUrl, 300))
         && (!('photoUrl' in d) || validStr(d.photoUrl, 500))
         && d.createdAt is string && d.updatedAt is string;
@@ -157,23 +158,31 @@ service cloud.firestore {
         'status', 'createdAt', 'updatedAt'
       ])
       && d.keys().hasOnly([
-        'creatorId', 'creatorName', 'title', 'category', 'subcategory', 'workMode',
-        'description', 'instructions', 'requiredSkills', 'location',
+        'creatorId', 'creatorName', 'title', 'category', 'subcategory', 'jobType', 'workMode', 'locationType',
+        'description', 'instructions', 'requiredSkills', 'experienceLevel', 'requiredTools', 'location',
+        'expectedCompletionTime', 'paymentType', 'urgency',
         'paymentPerWorker', 'workersRequired', 'acceptedCount', 'completedCount', 'remainingPositions',
         'totalEscrow', 'remainingEscrow', 'postingFee', 'deadline', 'applicationDeadline',
-        'requirements', 'evidenceRequirements', 'imageUrl', 'attachments',
+        'requirements', 'evidenceRequirements', 'requiredAttachmentsNote', 'imageUrl', 'attachments',
         'status', 'isPromoted', 'promotionScore', 'promotionExpiry', 'createdAt', 'updatedAt'
       ])
       && isValidId(d.creatorId)
       && validReqStr(d.title, 140)
       && validReqStr(d.category, 80)
       && (!('subcategory' in d) || validStr(d.subcategory, 80))
+      && (!('jobType' in d) || validStr(d.jobType, 120))
       && (!('creatorName' in d) || validStr(d.creatorName, 120))
-      && d.workMode in ['ONLINE', 'OFFLINE', 'SOCIAL_MEDIA']
+      && d.workMode in ['ONLINE', 'OFFLINE', 'SOCIAL_MEDIA', 'HYBRID']
+      && (!('locationType' in d) || d.locationType in ['REMOTE', 'PHYSICAL', 'HYBRID'])
       && (!('description' in d) || validStr(d.description, 4000))
       && (!('instructions' in d) || validStr(d.instructions, 3000))
       && (!('requiredSkills' in d) || (d.requiredSkills is list && d.requiredSkills.size() <= 15))
+      && (!('experienceLevel' in d) || d.experienceLevel in ['ANY', 'ENTRY', 'INTERMEDIATE', 'EXPERT'])
+      && (!('requiredTools' in d) || validStr(d.requiredTools, 500))
       && (!('location' in d) || validStr(d.location, 100))
+      && (!('expectedCompletionTime' in d) || validStr(d.expectedCompletionTime, 60))
+      && (!('paymentType' in d) || validStr(d.paymentType, 80))
+      && (!('urgency' in d) || d.urgency in ['STANDARD', 'URGENT', 'IMMEDIATE'])
       && posNum(d.paymentPerWorker)
       && posNum(d.workersRequired) && d.workersRequired <= 1000
       && (!('acceptedCount' in d) || nonNegNum(d.acceptedCount))
@@ -186,6 +195,7 @@ service cloud.firestore {
       && (!('applicationDeadline' in d) || validStr(d.applicationDeadline, 40))
       && (!('requirements' in d) || validStr(d.requirements, 1500))
       && (!('evidenceRequirements' in d) || validStr(d.evidenceRequirements, 1500))
+      && (!('requiredAttachmentsNote' in d) || validStr(d.requiredAttachmentsNote, 500))
       && (!('imageUrl' in d) || validStr(d.imageUrl, 400))
       && (!('attachments' in d) || (d.attachments is list && d.attachments.size() <= 10))
       && d.status in ['DRAFT', 'PUBLISHED', 'PAUSED', 'CLOSED', 'CANCELLED']
@@ -589,6 +599,18 @@ service cloud.firestore {
       && d.created_at is string;
     }
 
+    function isValidJobCategory(d) {
+      return d.keys().hasAll(['id', 'category', 'subcategories', 'defaultWorkMode', 'defaultLocationType', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'category', 'subcategories', 'defaultWorkMode', 'defaultLocationType', 'updatedAt'])
+        && isValidId(d.id)
+        && validReqStr(d.category, 80)
+        && d.subcategories is list && d.subcategories.size() >= 1 && d.subcategories.size() <= 40
+        && d.subcategories[0] is string
+        && d.defaultWorkMode in ['ONLINE', 'OFFLINE', 'SOCIAL_MEDIA', 'HYBRID']
+        && d.defaultLocationType in ['REMOTE', 'PHYSICAL', 'HYBRID']
+        && d.updatedAt is string;
+    }
+
     // ---- Collection Rules ----
 
     match /admins/{uid} {
@@ -616,7 +638,7 @@ service cloud.firestore {
           && incoming().roles == existing().roles
           && incoming().providerStatus == existing().providerStatus
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'bio', 'skills', 'experience', 'portfolioUrl', 'photoUrl',
+            'fullName', 'bio', 'skills', 'experience', 'location', 'portfolioUrl', 'photoUrl',
             'kshBalance', 'lockedKsh', 'jobEscrowTotal', 'fundingEscrowTotal',
             'totalSpent', 'jobsCreated', 'jobsApplied', 'updatedAt'
           ])
@@ -989,6 +1011,13 @@ service cloud.firestore {
           ]))
         );
       allow delete: if isValidId(fileId) && isSignedIn() && (existing().user_id == request.auth.uid || isAdmin());
+    }
+
+    match /job_categories/{catId} {
+      allow get: if isValidId(catId);
+      allow list: if true;
+      allow create, update: if isValidId(catId) && isAdmin() && isValidJobCategory(incoming()) && incoming().id == catId;
+      allow delete: if isValidId(catId) && isAdmin();
     }
   }
 }

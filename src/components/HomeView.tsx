@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { ArrowRight, Search } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.tsx';
+import { JOB_CATEGORIES } from '../lib/categories.ts';
 import {
   formatKsh,
   PLATFORM_IMAGES,
@@ -14,7 +15,7 @@ import type { AppRoute, Job } from '../lib/types.ts';
 import { SafeImage } from './ui.tsx';
 
 export const HomeView: React.FC<{
-  onNavigate: (route: AppRoute, search?: string) => void;
+  onNavigate: (route: AppRoute, search?: string, category?: string) => void;
 }> = ({ onNavigate }) => {
   const { firebaseUser, isApprovedProvider, loginWithGoogle, signingIn } = useAuth();
   const [searchText, setSearchText] = useState('');
@@ -268,15 +269,15 @@ export const HomeView: React.FC<{
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {[
-              { title: 'Digital & Tech', sub: 'Web dev · UI/UX · Data entry · SEO', img: PLATFORM_IMAGES.webDesign, mode: 'Online' },
-              { title: 'Audio & Voice', sub: 'Voice-over · Narration · Transcription', img: PLATFORM_IMAGES.audioStudio, mode: 'Audio Ready' },
-              { title: 'Local Short Tasks', sub: 'Delivery · Surveys · Event assistance', img: PLATFORM_IMAGES.logistics, mode: 'Offline' },
-              { title: 'Social Media', sub: 'Content creation · Reels · Brand work', img: PLATFORM_IMAGES.socialMedia, mode: 'Legitimate Only' },
+              { title: 'Online Jobs', sub: 'Technology & IT · Digital Services · Data Science', img: PLATFORM_IMAGES.webDesign, mode: 'Remote & Digital', category: 'Online Jobs' },
+              { title: 'Creative & Audio', sub: 'Voice-over · Video Editing · Graphic Design', img: PLATFORM_IMAGES.audioStudio, mode: 'Audio Ready', category: 'Creative & Media' },
+              { title: 'Offline Jobs', sub: 'Construction · Agriculture · Transport & Logistics', img: PLATFORM_IMAGES.logistics, mode: 'On-Site Kenya', category: 'Offline Jobs' },
+              { title: 'Social Media Jobs', sub: 'Content Creation · TikTok · Instagram · YouTube', img: PLATFORM_IMAGES.socialMedia, mode: 'Legitimate Only', category: 'Social Media Jobs' },
             ].map((cat) => (
               <button
                 key={cat.title}
                 type="button"
-                onClick={() => onNavigate('jobs', cat.title.split(' ')[0])}
+                onClick={() => onNavigate('jobs', '', cat.category)}
                 className="group text-left bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-slate-300 transition-colors cursor-pointer"
               >
                 <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
@@ -293,6 +294,29 @@ export const HomeView: React.FC<{
                 </div>
               </button>
             ))}
+          </div>
+
+          {/* All 20 Work Sectors */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-900">All 20 Job Categories on KaziSphere</p>
+              <p className="text-xs text-slate-500">Click any sector to browse filtered opportunities</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {JOB_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => onNavigate('jobs', '', cat.name)}
+                  className="text-left p-3 rounded-lg border border-slate-200 hover:border-[#047857] hover:bg-emerald-50/30 transition-colors cursor-pointer"
+                >
+                  <p className="text-xs font-semibold text-slate-900">{cat.name}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {cat.subcategories.length} specialties · {cat.defaultLocationType}
+                  </p>
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 

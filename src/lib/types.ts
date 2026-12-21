@@ -1,6 +1,9 @@
 export type UserRole = 'JOB_SEEKER' | 'JOB_CREATOR' | 'FUNDING_PROVIDER' | 'ADMIN';
 export type ProviderStatus = 'NONE' | 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
-export type WorkMode = 'ONLINE' | 'OFFLINE' | 'SOCIAL_MEDIA';
+export type WorkMode = 'ONLINE' | 'OFFLINE' | 'SOCIAL_MEDIA' | 'HYBRID';
+export type LocationType = 'REMOTE' | 'PHYSICAL' | 'HYBRID';
+export type ExperienceLevel = 'ANY' | 'ENTRY' | 'INTERMEDIATE' | 'EXPERT';
+export type JobUrgency = 'STANDARD' | 'URGENT' | 'IMMEDIATE';
 export type JobStatus = 'DRAFT' | 'PUBLISHED' | 'PAUSED' | 'CLOSED' | 'CANCELLED';
 export type AllocationStatus =
   | 'AVAILABLE'
@@ -111,6 +114,7 @@ export interface UserAccount {
   bio: string;
   skills: string[];
   experience: string;
+  location?: string;
   portfolioUrl: string;
   photoUrl: string;
   createdAt: string;
@@ -154,11 +158,18 @@ export interface Job {
   title: string;
   category: string;
   subcategory: string;
+  jobType?: string;
   workMode: WorkMode;
+  locationType?: LocationType;
   description: string;
   instructions: string;
   requiredSkills: string[];
+  experienceLevel?: ExperienceLevel;
+  requiredTools?: string;
   location: string;
+  expectedCompletionTime?: string;
+  paymentType?: string;
+  urgency?: JobUrgency;
   paymentPerWorker: number;
   workersRequired: number;
   acceptedCount: number;
@@ -171,6 +182,7 @@ export interface Job {
   applicationDeadline: string;
   requirements: string;
   evidenceRequirements: string;
+  requiredAttachmentsNote?: string;
   imageUrl: string;
   attachments: UnifiedAttachment[];
   status: JobStatus;
@@ -178,6 +190,16 @@ export interface Job {
   promotionScore: number;
   promotionExpiry: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobCategoryRecord {
+  id: string;
+  category: string;
+  group?: string;
+  subcategories: string[];
+  defaultWorkMode: WorkMode;
+  defaultLocationType: LocationType;
   updatedAt: string;
 }
 

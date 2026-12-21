@@ -96,6 +96,7 @@ export const OFFLINE_CATEGORIES = [
 
 export const KENYAN_LOCATIONS = [
   'Remote (Kenya)',
+  'Hybrid (Kenya)',
   'Nairobi',
   'Mombasa',
   'Kisumu',
@@ -107,6 +108,9 @@ export const KENYAN_LOCATIONS = [
   'Machakos',
   'Naivasha',
   'Kakamega',
+  'Kisii',
+  'Malindi',
+  'Kitale',
 ];
 
 export const SUPPORTED_AUDIO_EXTENSIONS = [
@@ -140,20 +144,47 @@ export function formatDateTime(iso?: string): string {
   });
 }
 
-export function getCategoryImage(category: string, workMode: string): string {
-  const lower = category.toLowerCase();
+export function getCategoryImage(category: string, workMode: string, subcategory = ''): string {
+  const lower = `${category} ${subcategory}`.toLowerCase();
   if (
     lower.includes('voice') ||
     lower.includes('music') ||
     lower.includes('transcription') ||
-    lower.includes('audio')
+    lower.includes('audio') ||
+    lower.includes('sound engineering')
   ) {
     return PLATFORM_IMAGES.audioStudio;
   }
-  if (workMode === 'OFFLINE' || lower.includes('delivery') || lower.includes('errand') || lower.includes('moving')) {
+  if (
+    workMode === 'OFFLINE' ||
+    lower.includes('delivery') ||
+    lower.includes('errand') ||
+    lower.includes('moving') ||
+    lower.includes('construction') ||
+    lower.includes('agriculture') ||
+    lower.includes('transport') ||
+    lower.includes('logistics') ||
+    lower.includes('manufacturing') ||
+    lower.includes('security') ||
+    lower.includes('skilled trades') ||
+    lower.includes('mechanics') ||
+    lower.includes('hospitality') ||
+    lower.includes('domestic') ||
+    lower.includes('environmental')
+  ) {
     return PLATFORM_IMAGES.logistics;
   }
-  if (workMode === 'SOCIAL_MEDIA' || lower.includes('social') || lower.includes('video') || lower.includes('photo') || lower.includes('content')) {
+  if (
+    workMode === 'SOCIAL_MEDIA' ||
+    lower.includes('social') ||
+    lower.includes('video') ||
+    lower.includes('photo') ||
+    lower.includes('content') ||
+    lower.includes('creative') ||
+    lower.includes('marketing') ||
+    lower.includes('events') ||
+    lower.includes('retail')
+  ) {
     return PLATFORM_IMAGES.socialMedia;
   }
   return PLATFORM_IMAGES.webDesign;
