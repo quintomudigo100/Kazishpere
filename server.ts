@@ -18,6 +18,21 @@ import path from 'path';
 import sharp from 'sharp';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import {
+  AI_ASSESSMENT_TRACKS,
+  AI_CATEGORY_DESCRIPTION,
+  AI_CATEGORY_NAME,
+  AI_EXPERIENCE_LEVELS,
+  AI_PROJECT_TYPES,
+  AI_REVENUE_PRICING,
+  AI_SUBCATEGORIES,
+  AI_TOOLS_CATALOG,
+  AI_VERIFICATION_BADGES,
+  AI_WORKER_SKILLS,
+  computeAiJobRecommendationScore,
+  computeAiWorkerMatchScore,
+} from './src/lib/aiCatalog.ts';
+import type { AiBadgeLevel, AiWorkerProfile, Job } from './src/lib/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1149,6 +1164,320 @@ app.post('/api/jobs/smart-match', express.json({ limit: '256kb' }), requireAuth,
     console.warn('[smart-match] Gemini fallback to heuristic:', err instanceof Error ? err.message : err);
     res.json({ source: 'heuristic', matches: [] });
   }
+});
+
+// ---- AI & Automation Marketplace APIs ----
+
+app.get('/api/ai/categories', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({
+    category: AI_CATEGORY_NAME,
+    description: AI_CATEGORY_DESCRIPTION,
+    projectTypes: AI_PROJECT_TYPES,
+    experienceLevels: AI_EXPERIENCE_LEVELS,
+    badges: AI_VERIFICATION_BADGES,
+    pricing: AI_REVENUE_PRICING,
+    subcategories: AI_SUBCATEGORIES,
+  });
+});
+
+const AI_PASSING_SCORE_PERCENT = 66;
+
+app.get('/api/ai/skills', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({
+    skills: AI_WORKER_SKILLS,
+    tools: AI_TOOLS_CATALOG,
+    assessmentTracks: AI_ASSESSMENT_TRACKS.map((track) => ({
+      badgeLevel: track.badgeLevel,
+      title: track.title,
+      passingScore: AI_PASSING_SCORE_PERCENT,
+      questions: track.questions.map((q) => ({
+        id: q.id,
+        question: q.question,
+        options: q.options,
+      })),
+    })),
+  });
+});
+
+app.post('/api/ai/match-workers', express.json({ limit: '256kb' }), requireAuth, async (req: AuthedRequest, res: Response) => {
+  const body = (req.body || {}) as {
+    job?: Partial<Job>;
+    workers?: AiWorkerProfile[];
+  };
+  const jobSpec = body.job || {};
+  const workers = Array.isArray(body.workers) ? body.workers.slice(0, 30) : [];
+  if (workers.length === 0) {
+    res.json({ source: 'heuristic', matches: [] });
+    return;
+  }
+
+  const criteria = {
+    requiredSkills: Array.isArray(jobSpec.requiredSkills) ? jobSpec.requiredSkills : [],
+    requiredTools: Array.isArray(jobSpec.aiToolsRequired) ? jobSpec.aiToolsRequired : [],
+    experienceLevel: jobSpec.aiDifficultyLevel,
+    location: jobSpec.location,
+    budgetKsh: Number(jobSpec.paymentPerWorker || 0),
+  };
+
+  const baseScored = workers.map((worker) => {
+    const base = computeAiWorkerMatchScore(worker, criteria);
+    return {
+      worker_id: worker.worker_id,
+      display_name: worker.display_name,
+      score: base.score,
+      reasons: base.reasons,
+    };
+  });
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    baseScored.sort((a, b) => b.score - a.score);
+    res.json({ source: 'heuristic', matches: baseScored });
+    return;
+  }
+
+  try {
+    const schema = {
+      type: 'object',
+      properties: {
+        rankings: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              workerId: { type: 'string' },
+              aiScore: { type: 'number' },
+              reason: { type: 'string' },
+            },
+            required: ['workerId', 'aiScore', 'reason'],
+          },
+        },
+      },
+      required: ['rankings'],
+    };
+
+    const compactJob = {
+      title: String(jobSpec.title || '').slice(0, 120),
+      subcategory: String(jobSpec.subcategory || '').slice(0, 80),
+      requiredSkills: Array.isArray(jobSpec.requiredSkills) ? jobSpec.requiredSkills.slice(0, 15) : [],
+      aiToolsRequired: Array.isArray(jobSpec.aiToolsRequired) ? jobSpec.aiToolsRequired.slice(0, 15) : [],
+      aiDifficultyLevel: String(jobSpec.aiDifficultyLevel || 'INTERMEDIATE'),
+      location: String(jobSpec.location || 'Remote (Kenya)').slice(0, 80),
+      paymentPerWorker: Number(jobSpec.paymentPerWorker || 0),
+    };
+
+    const compactWorkers = workers.slice(0, 20).map((w) => ({
+      worker_id: w.worker_id,
+      display_name: w.display_name,
+      ai_skills: (w.ai_skills || []).slice(0, 15),
+      ai_tools: (w.ai_tools || []).slice(0, 15),
+      ai_experience_level: w.ai_experience_level,
+      badge_level: w.badge_level,
+      hourly_rate_ksh: w.hourly_rate_ksh || 0,
+      rating: w.rating || 5,
+      previous_ai_projects: w.previous_ai_projects || 0,
+      portfolio_count: w.portfolio_count || 0,
+      availability: w.availability,
+      location: w.location || '',
+    }));
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: `Rank these AI professionals (0-100) for the job.\nJob: ${JSON.stringify(compactJob)}\nWorkers: ${JSON.stringify(compactWorkers)}`,
+      system_instruction:
+        'You are the KaziSphere AI Talent Matching Engine. Score each worker accurately based on AI skills, tools, verification badge, portfolio depth, rating, availability, and budget fit. Keep reason <= 14 words.',
+      generation_config: { thinking_level: 'low' },
+      response_format: { type: 'text', mime_type: 'application/json', schema },
+      store: false,
+    });
+
+    const parsed = JSON.parse((interaction as { output_text?: string }).output_text || '{}') as {
+      rankings?: { workerId?: string; aiScore?: number; reason?: string }[];
+    };
+    const byId = new Map((parsed.rankings || []).map((r) => [String(r.workerId || ''), r]));
+
+    const blended = baseScored
+      .map((item) => {
+        const aiRank = byId.get(item.worker_id);
+        if (!aiRank) return item;
+        const aiScore = Math.max(0, Math.min(100, Math.round(Number(aiRank.aiScore || 0))));
+        const score = Math.min(99, Math.max(15, Math.round(item.score * 0.5 + aiScore * 0.5)));
+        return {
+          ...item,
+          score,
+          reasons: [String(aiRank.reason || '').slice(0, 140), ...item.reasons].filter(Boolean).slice(0, 3),
+        };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    res.json({ source: 'gemini', matches: blended });
+  } catch (err) {
+    console.warn('[ai/match-workers] Gemini fallback to heuristic:', err instanceof Error ? err.message : err);
+    baseScored.sort((a, b) => b.score - a.score);
+    res.json({ source: 'heuristic', matches: baseScored });
+  }
+});
+
+app.post('/api/ai/recommend-jobs', express.json({ limit: '256kb' }), requireAuth, async (req: AuthedRequest, res: Response) => {
+  const body = (req.body || {}) as {
+    worker?: Partial<AiWorkerProfile>;
+    jobs?: Job[];
+  };
+  const rawWorker = body.worker || {};
+  const worker: AiWorkerProfile = {
+    worker_id: rawWorker.worker_id || req.authUser?.uid || 'anon',
+    display_name: rawWorker.display_name || '',
+    username: rawWorker.username || '',
+    headline: rawWorker.headline || '',
+    bio: rawWorker.bio || '',
+    ai_skills: rawWorker.ai_skills || [],
+    ai_tools: rawWorker.ai_tools || [],
+    ai_experience_level: rawWorker.ai_experience_level || 'INTERMEDIATE',
+    badge_level: rawWorker.badge_level || 'NONE',
+    location: rawWorker.location || 'Remote (Kenya)',
+    availability: rawWorker.availability || 'AVAILABLE',
+    hourly_rate_ksh: rawWorker.hourly_rate_ksh || 0,
+    rating: rawWorker.rating || 5,
+    jobs_completed: rawWorker.jobs_completed || 0,
+    previous_ai_projects: rawWorker.previous_ai_projects || 0,
+    portfolio_count: rawWorker.portfolio_count || 0,
+    is_featured: Boolean(rawWorker.is_featured),
+    updated_at: rawWorker.updated_at || new Date().toISOString(),
+  };
+
+  const jobs = Array.isArray(body.jobs) ? body.jobs.slice(0, 30) : [];
+  if (jobs.length === 0) {
+    res.json({ source: 'heuristic', recommendations: [] });
+    return;
+  }
+
+  const baseScored = jobs.map((job) => {
+    const base = computeAiJobRecommendationScore(job, worker);
+    return {
+      jobId: job.id,
+      score: base.score,
+      reasons: base.reasons,
+    };
+  });
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    baseScored.sort((a, b) => b.score - a.score);
+    res.json({ source: 'heuristic', recommendations: baseScored });
+    return;
+  }
+
+  try {
+    const schema = {
+      type: 'object',
+      properties: {
+        recommendations: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              jobId: { type: 'string' },
+              aiScore: { type: 'number' },
+              reason: { type: 'string' },
+            },
+            required: ['jobId', 'aiScore', 'reason'],
+          },
+        },
+      },
+      required: ['recommendations'],
+    };
+
+    const compactWorker = {
+      ai_skills: (worker.ai_skills || []).slice(0, 20),
+      ai_tools: (worker.ai_tools || []).slice(0, 20),
+      ai_experience_level: worker.ai_experience_level,
+      badge_level: worker.badge_level,
+      location: worker.location,
+      hourly_rate_ksh: worker.hourly_rate_ksh,
+    };
+
+    const compactJobs = jobs.slice(0, 20).map((j) => ({
+      id: j.id,
+      title: String(j.title || '').slice(0, 120),
+      subcategory: String(j.subcategory || '').slice(0, 80),
+      requiredSkills: (j.requiredSkills || []).slice(0, 12),
+      aiToolsRequired: (j.aiToolsRequired || []).slice(0, 12),
+      aiDifficultyLevel: j.aiDifficultyLevel || 'INTERMEDIATE',
+      paymentPerWorker: j.paymentPerWorker,
+      location: j.location,
+    }));
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: `Score these AI & Automation jobs (0-100) for the worker.\nWorker: ${JSON.stringify(compactWorker)}\nJobs: ${JSON.stringify(compactJobs)}`,
+      system_instruction:
+        'You are the KaziSphere AI Job Recommendation Engine. Rank jobs objectively by skill/tool match, difficulty fit, and pay. Keep reason <= 14 words.',
+      generation_config: { thinking_level: 'low' },
+      response_format: { type: 'text', mime_type: 'application/json', schema },
+      store: false,
+    });
+
+    const parsed = JSON.parse((interaction as { output_text?: string }).output_text || '{}') as {
+      recommendations?: { jobId?: string; aiScore?: number; reason?: string }[];
+    };
+    const byId = new Map((parsed.recommendations || []).map((r) => [String(r.jobId || ''), r]));
+
+    const blended = baseScored
+      .map((item) => {
+        const aiRec = byId.get(item.jobId);
+        if (!aiRec) return item;
+        const aiScore = Math.max(0, Math.min(100, Math.round(Number(aiRec.aiScore || 0))));
+        const score = Math.min(99, Math.max(15, Math.round(item.score * 0.5 + aiScore * 0.5)));
+        return {
+          ...item,
+          score,
+          reasons: [String(aiRec.reason || '').slice(0, 140), ...item.reasons].filter(Boolean).slice(0, 3),
+        };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    res.json({ source: 'gemini', recommendations: blended });
+  } catch (err) {
+    console.warn('[ai/recommend-jobs] Gemini fallback to heuristic:', err instanceof Error ? err.message : err);
+    baseScored.sort((a, b) => b.score - a.score);
+    res.json({ source: 'heuristic', recommendations: baseScored });
+  }
+});
+
+app.post('/api/ai/verify-assessment', express.json({ limit: '64kb' }), requireAuth, (req: AuthedRequest, res: Response) => {
+  const body = (req.body || {}) as {
+    badgeLevel?: unknown;
+    answers?: Record<string, unknown>;
+  };
+  const badgeLevel = String(body.badgeLevel || '') as AiBadgeLevel;
+  const track = AI_ASSESSMENT_TRACKS.find((t) => t.badgeLevel === badgeLevel);
+  if (!track) {
+    res.status(400).json({ error: 'Unknown AI verification track.' });
+    return;
+  }
+
+  const answers = body.answers && typeof body.answers === 'object' ? body.answers : {};
+  let correct = 0;
+  for (const q of track.questions) {
+    const selected = Number(answers[q.id]);
+    if (Number.isInteger(selected) && selected === q.correctIndex) {
+      correct++;
+    }
+  }
+  const total = track.questions.length;
+  const score = total > 0 ? Math.round((correct / total) * 100) : 0;
+  const passed = score >= AI_PASSING_SCORE_PERCENT;
+
+  res.json({
+    badgeLevel,
+    correct,
+    total,
+    score,
+    passingScore: AI_PASSING_SCORE_PERCENT,
+    passed,
+  });
 });
 
 async function startServer() {

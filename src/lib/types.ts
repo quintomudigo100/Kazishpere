@@ -25,7 +25,29 @@ export type FeeType =
   | 'FUNDING_PLATFORM_FEE'
   | 'PROVIDER_APPLICATION_FEE'
   | 'CREDIT_SALES'
-  | 'AD_REVENUE';
+  | 'AD_REVENUE'
+  | 'AI_CERTIFICATION_FEE'
+  | 'AI_PRO_PROMOTION_FEE'
+  | 'AI_SUBSCRIPTION_FEE'
+  | 'AI_TRAINING_FEE'
+  | 'PREMIUM_AI_LISTING_FEE';
+
+export type AiProjectType =
+  | 'ONE_TIME'
+  | 'FREELANCE_CONTRACT'
+  | 'MONTHLY_SERVICE'
+  | 'LONG_TERM'
+  | 'INTERNSHIP'
+  | 'AI_CONSULTING';
+
+export type AiDifficultyLevel = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
+
+export type AiBadgeLevel =
+  | 'NONE'
+  | 'BEGINNER_VERIFIED'
+  | 'PROFESSIONAL_VERIFIED'
+  | 'EXPERT_VERIFIED'
+  | 'AGENT_BUILDER_VERIFIED';
 
 export type CreditTxType =
   | 'NEW_ACCOUNT_CREDIT'
@@ -117,6 +139,10 @@ export interface UserAccount {
   location?: string;
   portfolioUrl: string;
   photoUrl: string;
+  aiExperienceLevel?: AiDifficultyLevel;
+  aiBadgeLevel?: AiBadgeLevel;
+  isFeaturedAiPro?: boolean;
+  aiSubscriptionTier?: 'FREE' | 'PRO_BUSINESS';
   createdAt: string;
   updatedAt: string;
 }
@@ -170,6 +196,10 @@ export interface Job {
   expectedCompletionTime?: string;
   paymentType?: string;
   urgency?: JobUrgency;
+  aiProjectType?: AiProjectType;
+  aiDifficultyLevel?: AiDifficultyLevel;
+  aiToolsRequired?: string[];
+  isPremiumAiListing?: boolean;
   paymentPerWorker: number;
   workersRequired: number;
   acceptedCount: number;
@@ -487,10 +517,101 @@ export interface PlatformPublicState {
   updatedAt: string;
 }
 
+export interface AiCategoryRecord {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  status: 'ACTIVE' | 'ARCHIVED';
+  jobsList: string[];
+  defaultTools: string[];
+  defaultSkills: string[];
+  created_at: string;
+}
+
+export interface AiSkillRecord {
+  id: string;
+  category_id: string;
+  skill_name: string;
+  tool_name: string;
+}
+
+export interface WorkerAiSkillRecord {
+  id: string;
+  worker_id: string;
+  skill_id: string;
+  skill_name: string;
+  experience_level: AiDifficultyLevel;
+  verification_status: 'SELF_REPORTED' | 'VERIFIED';
+  updated_at: string;
+}
+
+export interface AiPortfolioItem {
+  id: string;
+  worker_id: string;
+  worker_name: string;
+  title: string;
+  description: string;
+  category: string;
+  completion_date: string;
+  file_url: string;
+  file_type: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'PDF' | 'DOCUMENT' | 'CODE_REPO' | 'AI_DEMO';
+  tools_used: string[];
+  external_url?: string;
+  attachment?: UnifiedAttachment;
+  created_at: string;
+}
+
+export interface AiVerificationRecord {
+  id: string;
+  worker_id: string;
+  worker_name: string;
+  test_score: number;
+  badge_level: AiBadgeLevel;
+  verification_date: string;
+}
+
+export interface AiWorkerProfile {
+  worker_id: string;
+  display_name: string;
+  username: string;
+  headline: string;
+  bio: string;
+  ai_skills: string[];
+  ai_tools: string[];
+  ai_experience_level: AiDifficultyLevel;
+  badge_level: AiBadgeLevel;
+  location: string;
+  availability: 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE';
+  hourly_rate_ksh: number;
+  rating: number;
+  jobs_completed: number;
+  previous_ai_projects: number;
+  portfolio_count: number;
+  is_featured: boolean;
+  featured_until?: string;
+  updated_at: string;
+}
+
+export interface AiTrainingCourse {
+  id: string;
+  instructor_id: string;
+  instructor_name: string;
+  title: string;
+  description: string;
+  category: string;
+  tools_covered: string[];
+  price_ksh: number;
+  format: 'LIVE_WORKSHOP' | 'COHORT' | 'SELF_PACED';
+  enrolled_count: number;
+  created_at: string;
+}
+
 export type AppRoute =
   | 'home'
   | 'dashboard'
   | 'jobs'
+  | 'ai-marketplace'
   | 'promoted'
   | 'create-job'
   | 'my-applications'

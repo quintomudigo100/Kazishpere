@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
   BadgeDollarSign,
   Bell,
+  Bot,
   Briefcase,
   Coins,
   FilePlus2,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdManagerView } from './components/AdManagerView.tsx';
+import { AiMarketplaceView } from './components/AiMarketplaceView.tsx';
 import { CashMarketplaceView } from './components/CashMarketplaceView.tsx';
 import { CreateJobView } from './components/CreateJobView.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
@@ -53,12 +56,13 @@ interface NavItem {
   badge?: number;
 }
 
-const PUBLIC_ROUTES: ReadonlySet<AppRoute> = new Set(['home', 'jobs', 'promoted']);
+const PUBLIC_ROUTES: ReadonlySet<AppRoute> = new Set(['home', 'jobs', 'ai-marketplace', 'promoted']);
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
   home: 'Home',
   dashboard: 'Dashboard',
   jobs: 'Jobs Market',
+  'ai-marketplace': 'AI & Automation',
   promoted: 'Promoted Jobs',
   'create-job': 'Create Job',
   'my-applications': 'My Applications',
@@ -153,6 +157,7 @@ const AppShell: React.FC = () => {
           { id: 'home', label: 'Home', icon: Home },
           { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
           { id: 'jobs', label: 'Jobs Market', icon: Briefcase },
+          { id: 'ai-marketplace', label: 'AI & Automation', icon: Bot },
           { id: 'promoted', label: 'Promoted Jobs', icon: Sparkles },
           { id: 'create-job', label: 'Create Job', icon: FilePlus2 },
           { id: 'my-applications', label: 'My Applications', icon: FolderKanban },
@@ -236,6 +241,8 @@ const AppShell: React.FC = () => {
             onNavigate={handleNavigate}
           />
         );
+      case 'ai-marketplace':
+        return <AiMarketplaceView onNavigate={handleNavigate} />;
       case 'promoted':
         return (
           <JobsMarketView
@@ -590,12 +597,23 @@ const AppShell: React.FC = () => {
   );
 };
 
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <AppShell />
-      </AuthProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AppShell />
+        </AuthProvider>
+      </QueryClientProvider>
     </ErrorBoundary>
   );
 }

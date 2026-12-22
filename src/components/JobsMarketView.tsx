@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { Search, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.tsx';
+import { AI_CATEGORY_NAME, AI_PROJECT_TYPES } from '../lib/aiCatalog.ts';
 import {
   CATEGORY_NAMES,
   COMPLETION_DURATIONS,
@@ -374,7 +375,7 @@ export const JobsMarketView: React.FC<{
         description={
           promotedOnly
             ? 'Paid job advertisements billed at KSh 200 (40 credits) per 1,000 impressions with fair rotation.'
-            : 'Explore 20 categories across Online, Offline, Hybrid, and Social Media work with upfront escrow protection.'
+            : `Explore ${CATEGORY_NAMES.length} categories including AI & Automation, Online, Offline, Hybrid, and Social Media work with upfront escrow protection.`
         }
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -491,7 +492,7 @@ export const JobsMarketView: React.FC<{
             }}
             className="h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white text-slate-700"
           >
-            <option value="ALL">All Categories (20 Sectors)</option>
+            <option value="ALL">All Categories ({CATEGORY_NAMES.length} Sectors)</option>
             {CATEGORY_NAMES.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
@@ -599,6 +600,19 @@ export const JobsMarketView: React.FC<{
             </button>
           )}
         </div>
+
+        {categoryFilter === AI_CATEGORY_NAME && (
+          <div className="bg-emerald-50/60 border border-emerald-200 rounded-lg px-3.5 py-2 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+            <span>Looking for verified AI builders, AI skill assessments, or AI training courses?</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('ai-marketplace')}
+              className="font-semibold text-[#047857] hover:underline cursor-pointer"
+            >
+              Open AI &amp; Automation Hub →
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Job Grid */}
@@ -695,6 +709,13 @@ export const JobsMarketView: React.FC<{
                       <p className="text-[11px] text-slate-500 truncate">
                         Skills: {job.requiredSkills.slice(0, 4).join(' · ')}
                         {job.requiredSkills.length > 4 ? ` +${job.requiredSkills.length - 4}` : ''}
+                      </p>
+                    )}
+
+                    {job.aiToolsRequired && job.aiToolsRequired.length > 0 && (
+                      <p className="text-[11px] text-slate-500 truncate">
+                        AI Tools: {job.aiToolsRequired.slice(0, 4).join(' · ')}
+                        {job.aiProjectType ? ` · ${AI_PROJECT_TYPES.find((p) => p.value === job.aiProjectType)?.label || job.aiProjectType}` : ''}
                       </p>
                     )}
 
@@ -814,6 +835,26 @@ export const JobsMarketView: React.FC<{
                 <div className="col-span-2">
                   <span className="text-slate-500">Tools / Equipment:</span>{' '}
                   <span className="text-slate-800">{selectedJob.requiredTools}</span>
+                </div>
+              )}
+              {selectedJob.aiToolsRequired && selectedJob.aiToolsRequired.length > 0 && (
+                <div className="col-span-2">
+                  <span className="text-slate-500">AI Tools Required:</span>{' '}
+                  <span className="text-slate-800 font-medium">{selectedJob.aiToolsRequired.join(', ')}</span>
+                </div>
+              )}
+              {selectedJob.aiProjectType && (
+                <div>
+                  <span className="text-slate-500">AI Project Type:</span>{' '}
+                  <strong className="text-slate-800">
+                    {AI_PROJECT_TYPES.find((p) => p.value === selectedJob.aiProjectType)?.label || selectedJob.aiProjectType}
+                  </strong>
+                </div>
+              )}
+              {selectedJob.aiDifficultyLevel && (
+                <div>
+                  <span className="text-slate-500">AI Level:</span>{' '}
+                  <strong className="text-slate-800">{selectedJob.aiDifficultyLevel}</strong>
                 </div>
               )}
             </div>

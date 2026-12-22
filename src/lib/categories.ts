@@ -1,4 +1,9 @@
 import {
+  AI_CATEGORY_DESCRIPTION,
+  AI_CATEGORY_NAME,
+  AI_SUBCATEGORIES,
+} from './aiCatalog.ts';
+import {
   OFFLINE_CATEGORIES,
   ONLINE_CATEGORIES,
   SOCIAL_MEDIA_CATEGORIES,
@@ -129,6 +134,24 @@ const EXISTING_SOCIAL_EXTRAS = SOCIAL_MEDIA_CATEGORIES.filter(
 );
 
 export const JOB_CATEGORIES: CategoryTaxonomy[] = [
+  {
+    id: 'ai-and-automation',
+    name: AI_CATEGORY_NAME,
+    summary: AI_CATEGORY_DESCRIPTION,
+    defaultWorkMode: 'ONLINE',
+    defaultLocationType: 'REMOTE',
+    subcategories: AI_SUBCATEGORIES.map((sub) =>
+      buildNode(sub.name, {
+        group: `${sub.code}. ${sub.name}`,
+        jobType: sub.jobs[0] || `${sub.name} Project`,
+        defaultWorkMode: 'ONLINE',
+        locationType: 'REMOTE',
+        skillsRequired: Array.from(new Set([...sub.skills, ...sub.jobs.slice(0, 2)])).slice(0, 6),
+        defaultTools: sub.tools.join(', '),
+        requiredAttachments: 'Working AI output, prompts/workflow JSON, screenshots, repo link, or demo video',
+      }),
+    ),
+  },
   {
     id: 'online-jobs',
     name: 'Online Jobs',
@@ -1068,7 +1091,9 @@ export function computeSmartMatch(
       .filter((s) => s.length >= 2),
   );
 
-  const reqSkills = (job.requiredSkills || []).map((s) => s.trim()).filter(Boolean);
+  const reqSkills = Array.from(
+    new Set([...(job.requiredSkills || []), ...(job.aiToolsRequired || [])].map((s) => s.trim()).filter(Boolean)),
+  );
   const matchedSkills: string[] = [];
   for (const req of reqSkills) {
     const reqLower = req.toLowerCase();
@@ -1078,7 +1103,7 @@ export function computeSmartMatch(
     if (hit) matchedSkills.push(req);
   }
 
-  const jobTopicWords = `${job.category} ${job.subcategory} ${job.title}`
+  const jobTopicWords = `${job.category} ${job.subcategory} ${job.title} ${(job.aiToolsRequired || []).join(' ')}`
     .toLowerCase()
     .split(/[\s,&/]+/)
     .filter((w) => w.length >= 3);

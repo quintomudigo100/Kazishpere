@@ -66,6 +66,9 @@ export const HomeView: React.FC<{
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <button type="button" onClick={() => onNavigate('ai-marketplace')} className="text-[#047857] font-semibold hover:text-[#065F46] whitespace-nowrap shrink-0 cursor-pointer">
+              AI &amp; Automation
+            </button>
             <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer">
               Jobs Market
             </button>
@@ -269,15 +272,15 @@ export const HomeView: React.FC<{
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {[
-              { title: 'Online Jobs', sub: 'Technology & IT · Digital Services · Data Science', img: PLATFORM_IMAGES.webDesign, mode: 'Remote & Digital', category: 'Online Jobs' },
-              { title: 'Creative & Audio', sub: 'Voice-over · Video Editing · Graphic Design', img: PLATFORM_IMAGES.audioStudio, mode: 'Audio Ready', category: 'Creative & Media' },
-              { title: 'Offline Jobs', sub: 'Construction · Agriculture · Transport & Logistics', img: PLATFORM_IMAGES.logistics, mode: 'On-Site Kenya', category: 'Offline Jobs' },
-              { title: 'Social Media Jobs', sub: 'Content Creation · TikTok · Instagram · YouTube', img: PLATFORM_IMAGES.socialMedia, mode: 'Legitimate Only', category: 'Social Media Jobs' },
+              { title: 'AI & Automation', sub: 'AI Agents · Chatbots · Zapier/n8n · AI Video & Audio', img: PLATFORM_IMAGES.aiAutomation, mode: 'AI Talent & Jobs Hub', route: 'ai-marketplace' as AppRoute, category: 'AI & Automation' },
+              { title: 'Online Jobs', sub: 'Technology & IT · Digital Services · Data Science', img: PLATFORM_IMAGES.webDesign, mode: 'Remote & Digital', route: 'jobs' as AppRoute, category: 'Online Jobs' },
+              { title: 'Offline Jobs', sub: 'Construction · Agriculture · Transport & Logistics', img: PLATFORM_IMAGES.logistics, mode: 'On-Site Kenya', route: 'jobs' as AppRoute, category: 'Offline Jobs' },
+              { title: 'Social Media Jobs', sub: 'Content Creation · TikTok · Instagram · YouTube', img: PLATFORM_IMAGES.socialMedia, mode: 'Legitimate Only', route: 'jobs' as AppRoute, category: 'Social Media Jobs' },
             ].map((cat) => (
               <button
                 key={cat.title}
                 type="button"
-                onClick={() => onNavigate('jobs', '', cat.category)}
+                onClick={() => onNavigate(cat.route, '', cat.route === 'jobs' ? cat.category : undefined)}
                 className="group text-left bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-slate-300 transition-colors cursor-pointer"
               >
                 <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
@@ -296,10 +299,10 @@ export const HomeView: React.FC<{
             ))}
           </div>
 
-          {/* All 20 Work Sectors */}
+          {/* All Work Sectors */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-slate-900">All 20 Job Categories on KaziSphere</p>
+              <p className="text-sm font-semibold text-slate-900">All {JOB_CATEGORIES.length} Job Categories on KaziSphere</p>
               <p className="text-xs text-slate-500">Click any sector to browse filtered opportunities</p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -307,7 +310,11 @@ export const HomeView: React.FC<{
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => onNavigate('jobs', '', cat.name)}
+                  onClick={() =>
+                    cat.id === 'ai-and-automation'
+                      ? onNavigate('ai-marketplace')
+                      : onNavigate('jobs', '', cat.name)
+                  }
                   className="text-left p-3 rounded-lg border border-slate-200 hover:border-[#047857] hover:bg-emerald-50/30 transition-colors cursor-pointer"
                 >
                   <p className="text-xs font-semibold text-slate-900">{cat.name}</p>

@@ -68,7 +68,9 @@ service cloud.firestore {
           'kshBalance', 'lockedKsh', 'jobEscrowTotal', 'fundingEscrowTotal',
           'totalEarningsGross', 'totalFeesPaid', 'totalEarningsNet', 'totalSpent',
           'jobsCompleted', 'jobsCreated', 'jobsApplied', 'jobsAccepted', 'rating',
-          'bio', 'skills', 'experience', 'location', 'portfolioUrl', 'photoUrl', 'createdAt', 'updatedAt'
+          'bio', 'skills', 'experience', 'location', 'portfolioUrl', 'photoUrl',
+          'aiExperienceLevel', 'aiBadgeLevel', 'isFeaturedAiPro', 'aiSubscriptionTier',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(d.uid)
         && validReqStr(d.email, 160)
@@ -95,6 +97,10 @@ service cloud.firestore {
         && (!('location' in d) || validStr(d.location, 100))
         && (!('portfolioUrl' in d) || validStr(d.portfolioUrl, 300))
         && (!('photoUrl' in d) || validStr(d.photoUrl, 500))
+        && (!('aiExperienceLevel' in d) || d.aiExperienceLevel in ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT'])
+        && (!('aiBadgeLevel' in d) || d.aiBadgeLevel in ['NONE', 'BEGINNER_VERIFIED', 'PROFESSIONAL_VERIFIED', 'EXPERT_VERIFIED', 'AGENT_BUILDER_VERIFIED'])
+        && (!('isFeaturedAiPro' in d) || d.isFeaturedAiPro is bool)
+        && (!('aiSubscriptionTier' in d) || d.aiSubscriptionTier in ['FREE', 'PRO_BUSINESS'])
         && d.createdAt is string && d.updatedAt is string;
     }
 
@@ -161,6 +167,7 @@ service cloud.firestore {
         'creatorId', 'creatorName', 'title', 'category', 'subcategory', 'jobType', 'workMode', 'locationType',
         'description', 'instructions', 'requiredSkills', 'experienceLevel', 'requiredTools', 'location',
         'expectedCompletionTime', 'paymentType', 'urgency',
+        'aiProjectType', 'aiDifficultyLevel', 'aiToolsRequired', 'isPremiumAiListing',
         'paymentPerWorker', 'workersRequired', 'acceptedCount', 'completedCount', 'remainingPositions',
         'totalEscrow', 'remainingEscrow', 'postingFee', 'deadline', 'applicationDeadline',
         'requirements', 'evidenceRequirements', 'requiredAttachmentsNote', 'imageUrl', 'attachments',
@@ -183,6 +190,10 @@ service cloud.firestore {
       && (!('expectedCompletionTime' in d) || validStr(d.expectedCompletionTime, 60))
       && (!('paymentType' in d) || validStr(d.paymentType, 80))
       && (!('urgency' in d) || d.urgency in ['STANDARD', 'URGENT', 'IMMEDIATE'])
+      && (!('aiProjectType' in d) || d.aiProjectType in ['ONE_TIME', 'FREELANCE_CONTRACT', 'MONTHLY_SERVICE', 'LONG_TERM', 'INTERNSHIP', 'AI_CONSULTING'])
+      && (!('aiDifficultyLevel' in d) || d.aiDifficultyLevel in ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT'])
+      && (!('aiToolsRequired' in d) || (d.aiToolsRequired is list && d.aiToolsRequired.size() <= 15))
+      && (!('isPremiumAiListing' in d) || d.isPremiumAiListing is bool)
       && posNum(d.paymentPerWorker)
       && posNum(d.workersRequired) && d.workersRequired <= 1000
       && (!('acceptedCount' in d) || nonNegNum(d.acceptedCount))
@@ -507,7 +518,9 @@ service cloud.firestore {
         && d.keys().hasOnly(['feeType', 'amountKsh', 'creditsCount', 'reference', 'sourceUserId', 'withdrawn', 'createdAt'])
         && d.feeType in [
           'JOB_POSTING_FEE', 'JOB_COMPLETION_FEE', 'WALLET_TRANSFER_FEE',
-          'FUNDING_PLATFORM_FEE', 'PROVIDER_APPLICATION_FEE', 'CREDIT_SALES', 'AD_REVENUE'
+          'FUNDING_PLATFORM_FEE', 'PROVIDER_APPLICATION_FEE', 'CREDIT_SALES', 'AD_REVENUE',
+          'AI_CERTIFICATION_FEE', 'AI_PRO_PROMOTION_FEE', 'AI_SUBSCRIPTION_FEE',
+          'AI_TRAINING_FEE', 'PREMIUM_AI_LISTING_FEE'
         ]
         && nonNegNum(d.amountKsh)
         && (!('creditsCount' in d) || nonNegNum(d.creditsCount))
@@ -611,6 +624,121 @@ service cloud.firestore {
         && d.updatedAt is string;
     }
 
+    function isValidAiCategory(d) {
+      return d.keys().hasAll(['id', 'name', 'description', 'icon', 'status', 'created_at'])
+        && d.keys().hasOnly(['id', 'name', 'description', 'icon', 'status', 'jobsList', 'defaultTools', 'defaultSkills', 'created_at'])
+        && isValidId(d.id)
+        && validReqStr(d.name, 100)
+        && validReqStr(d.description, 500)
+        && validReqStr(d.icon, 40)
+        && d.status in ['ACTIVE', 'ARCHIVED']
+        && (!('jobsList' in d) || (d.jobsList is list && d.jobsList.size() <= 30))
+        && (!('defaultTools' in d) || (d.defaultTools is list && d.defaultTools.size() <= 20))
+        && (!('defaultSkills' in d) || (d.defaultSkills is list && d.defaultSkills.size() <= 20))
+        && d.created_at is string;
+    }
+
+    function isValidAiSkill(d) {
+      return d.keys().hasAll(['id', 'category_id', 'skill_name', 'tool_name'])
+        && d.keys().hasOnly(['id', 'category_id', 'skill_name', 'tool_name'])
+        && isValidId(d.id)
+        && isValidId(d.category_id)
+        && validReqStr(d.skill_name, 80)
+        && validReqStr(d.tool_name, 80);
+    }
+
+    function isValidWorkerAiSkill(d) {
+      return d.keys().hasAll(['id', 'worker_id', 'skill_id', 'skill_name', 'experience_level', 'verification_status', 'updated_at'])
+        && d.keys().hasOnly(['id', 'worker_id', 'skill_id', 'skill_name', 'experience_level', 'verification_status', 'updated_at'])
+        && isValidId(d.id)
+        && isValidId(d.worker_id)
+        && isValidId(d.skill_id)
+        && validReqStr(d.skill_name, 80)
+        && d.experience_level in ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT']
+        && d.verification_status in ['SELF_REPORTED', 'VERIFIED']
+        && d.updated_at is string;
+    }
+
+    function isValidAiPortfolio(d) {
+      return d.keys().hasAll(['id', 'worker_id', 'title', 'description', 'category', 'completion_date', 'file_url', 'file_type', 'tools_used', 'created_at'])
+        && d.keys().hasOnly([
+          'id', 'worker_id', 'worker_name', 'title', 'description', 'category',
+          'completion_date', 'file_url', 'file_type', 'tools_used', 'external_url', 'attachment', 'created_at'
+        ])
+        && isValidId(d.id)
+        && isValidId(d.worker_id)
+        && (!('worker_name' in d) || validStr(d.worker_name, 120))
+        && validReqStr(d.title, 140)
+        && validReqStr(d.description, 2000)
+        && validReqStr(d.category, 80)
+        && validReqStr(d.completion_date, 40)
+        && validReqStr(d.file_url, 2000)
+        && d.file_type in ['IMAGE', 'VIDEO', 'AUDIO', 'PDF', 'DOCUMENT', 'CODE_REPO', 'AI_DEMO']
+        && d.tools_used is list && d.tools_used.size() <= 15
+        && (!('external_url' in d) || validStr(d.external_url, 1000))
+        && d.created_at is string;
+    }
+
+    function isValidAiVerification(d) {
+      return d.keys().hasAll(['id', 'worker_id', 'test_score', 'badge_level', 'verification_date'])
+        && d.keys().hasOnly(['id', 'worker_id', 'worker_name', 'test_score', 'badge_level', 'verification_date'])
+        && isValidId(d.id)
+        && isValidId(d.worker_id)
+        && (!('worker_name' in d) || validStr(d.worker_name, 120))
+        && nonNegNum(d.test_score) && d.test_score <= 100
+        && d.badge_level in ['BEGINNER_VERIFIED', 'PROFESSIONAL_VERIFIED', 'EXPERT_VERIFIED', 'AGENT_BUILDER_VERIFIED']
+        && d.verification_date is string;
+    }
+
+    function isValidAiWorkerProfile(d) {
+      return d.keys().hasAll(['worker_id', 'display_name', 'username', 'ai_skills', 'ai_experience_level', 'badge_level', 'availability', 'updated_at'])
+        && d.keys().hasOnly([
+          'worker_id', 'display_name', 'username', 'headline', 'bio',
+          'ai_skills', 'ai_tools', 'ai_experience_level', 'badge_level',
+          'location', 'availability', 'hourly_rate_ksh', 'rating',
+          'jobs_completed', 'previous_ai_projects', 'portfolio_count',
+          'is_featured', 'featured_until', 'updated_at'
+        ])
+        && isValidId(d.worker_id)
+        && validReqStr(d.display_name, 120)
+        && validReqStr(d.username, 48)
+        && (!('headline' in d) || validStr(d.headline, 160))
+        && (!('bio' in d) || validStr(d.bio, 1000))
+        && d.ai_skills is list && d.ai_skills.size() <= 25
+        && (!('ai_tools' in d) || (d.ai_tools is list && d.ai_tools.size() <= 25))
+        && d.ai_experience_level in ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT']
+        && d.badge_level in ['NONE', 'BEGINNER_VERIFIED', 'PROFESSIONAL_VERIFIED', 'EXPERT_VERIFIED', 'AGENT_BUILDER_VERIFIED']
+        && (!('location' in d) || validStr(d.location, 100))
+        && d.availability in ['AVAILABLE', 'BUSY', 'UNAVAILABLE']
+        && (!('hourly_rate_ksh' in d) || nonNegNum(d.hourly_rate_ksh))
+        && (!('rating' in d) || ((d.rating is int || d.rating is float) && d.rating >= 0 && d.rating <= 5))
+        && (!('jobs_completed' in d) || nonNegNum(d.jobs_completed))
+        && (!('previous_ai_projects' in d) || nonNegNum(d.previous_ai_projects))
+        && (!('portfolio_count' in d) || nonNegNum(d.portfolio_count))
+        && (!('is_featured' in d) || d.is_featured is bool)
+        && (!('featured_until' in d) || validStr(d.featured_until, 40))
+        && d.updated_at is string;
+    }
+
+    function isValidAiTrainingCourse(d) {
+      return d.keys().hasAll(['id', 'instructor_id', 'instructor_name', 'title', 'description', 'category', 'price_ksh', 'format', 'enrolled_count', 'created_at'])
+        && d.keys().hasOnly([
+          'id', 'instructor_id', 'instructor_name', 'title', 'description',
+          'category', 'tools_covered', 'price_ksh', 'format', 'enrolled_count', 'created_at'
+        ])
+        && isValidId(d.id)
+        && isValidId(d.instructor_id)
+        && validReqStr(d.instructor_name, 120)
+        && validReqStr(d.title, 140)
+        && validReqStr(d.description, 1500)
+        && validReqStr(d.category, 80)
+        && (!('tools_covered' in d) || (d.tools_covered is list && d.tools_covered.size() <= 15))
+        && nonNegNum(d.price_ksh)
+        && d.format in ['LIVE_WORKSHOP', 'COHORT', 'SELF_PACED']
+        && nonNegNum(d.enrolled_count)
+        && d.created_at is string;
+    }
+
     // ---- Collection Rules ----
 
     match /admins/{uid} {
@@ -639,6 +767,7 @@ service cloud.firestore {
           && incoming().providerStatus == existing().providerStatus
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'fullName', 'bio', 'skills', 'experience', 'location', 'portfolioUrl', 'photoUrl',
+            'aiExperienceLevel', 'aiBadgeLevel', 'isFeaturedAiPro', 'aiSubscriptionTier',
             'kshBalance', 'lockedKsh', 'jobEscrowTotal', 'fundingEscrowTotal',
             'totalSpent', 'jobsCreated', 'jobsApplied', 'updatedAt'
           ])
@@ -1018,6 +1147,63 @@ service cloud.firestore {
       allow list: if true;
       allow create, update: if isValidId(catId) && isAdmin() && isValidJobCategory(incoming()) && incoming().id == catId;
       allow delete: if isValidId(catId) && isAdmin();
+    }
+
+    match /ai_categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create, update: if isValidId(categoryId) && isAdmin() && isValidAiCategory(incoming()) && incoming().id == categoryId;
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /ai_skills/{skillId} {
+      allow get: if isValidId(skillId);
+      allow list: if true;
+      allow create, update: if isValidId(skillId) && isAdmin() && isValidAiSkill(incoming()) && incoming().id == skillId;
+      allow delete: if isValidId(skillId) && isAdmin();
+    }
+
+    match /worker_ai_skills/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if true;
+      allow create: if isValidId(recordId) && isSignedIn() && isValidWorkerAiSkill(incoming()) && incoming().id == recordId && incoming().worker_id == request.auth.uid;
+      allow update: if isValidId(recordId) && isSignedIn() && isValidWorkerAiSkill(incoming()) && incoming().id == existing().id && incoming().worker_id == existing().worker_id && (existing().worker_id == request.auth.uid || isAdmin());
+      allow delete: if isValidId(recordId) && isSignedIn() && (existing().worker_id == request.auth.uid || isAdmin());
+    }
+
+    match /ai_portfolios/{portfolioId} {
+      allow get: if isValidId(portfolioId);
+      allow list: if true;
+      allow create: if isValidId(portfolioId) && isSignedIn() && isValidAiPortfolio(incoming()) && incoming().id == portfolioId && incoming().worker_id == request.auth.uid;
+      allow update: if isValidId(portfolioId) && isSignedIn() && isValidAiPortfolio(incoming()) && incoming().id == existing().id && incoming().worker_id == existing().worker_id && (existing().worker_id == request.auth.uid || isAdmin());
+      allow delete: if isValidId(portfolioId) && isSignedIn() && (existing().worker_id == request.auth.uid || isAdmin());
+    }
+
+    match /ai_verifications/{verificationId} {
+      allow get: if isValidId(verificationId);
+      allow list: if true;
+      allow create: if isValidId(verificationId) && isSignedIn() && isValidAiVerification(incoming()) && incoming().id == verificationId && incoming().worker_id == request.auth.uid;
+      allow update, delete: if isValidId(verificationId) && isAdmin();
+    }
+
+    match /ai_worker_profiles/{workerId} {
+      allow get: if isValidId(workerId);
+      allow list: if true;
+      allow create: if isValidId(workerId) && isSignedIn() && isValidAiWorkerProfile(incoming()) && incoming().worker_id == workerId && workerId == request.auth.uid;
+      allow update: if isValidId(workerId) && isSignedIn() && isValidAiWorkerProfile(incoming()) && incoming().worker_id == existing().worker_id && (workerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(workerId) && isAdmin();
+    }
+
+    match /ai_training_courses/{courseId} {
+      allow get: if isValidId(courseId);
+      allow list: if true;
+      allow create: if isValidId(courseId) && isSignedIn() && isValidAiTrainingCourse(incoming()) && incoming().id == courseId && incoming().instructor_id == request.auth.uid;
+      allow update: if isValidId(courseId) && isSignedIn() && isValidAiTrainingCourse(incoming()) && incoming().id == existing().id && incoming().instructor_id == existing().instructor_id && (
+        isAdmin() ||
+        existing().instructor_id == request.auth.uid ||
+        (incoming().diff(existing()).affectedKeys().hasOnly(['enrolled_count']) && incoming().enrolled_count == existing().enrolled_count + 1)
+      );
+      allow delete: if isValidId(courseId) && isSignedIn() && (existing().instructor_id == request.auth.uid || isAdmin());
     }
   }
 }

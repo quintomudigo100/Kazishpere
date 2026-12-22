@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Bot, Plus, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.tsx';
+import {
+  AI_CATEGORY_NAME,
+  AI_EXPERIENCE_LEVELS,
+  AI_PROJECT_TYPES,
+  AI_REVENUE_PRICING,
+  AI_TOOLS_CATALOG,
+} from '../lib/aiCatalog.ts';
 import {
   CATEGORY_NAMES,
   COMPLETION_DURATIONS,
@@ -15,6 +22,8 @@ import { formatKsh, getCategoryImage, KENYAN_LOCATIONS } from '../lib/constants.
 import { calculateJobEconomics, publishJobAtomic } from '../lib/ledger.ts';
 import { bindMediaFiles } from '../lib/upload.ts';
 import type {
+  AiDifficultyLevel,
+  AiProjectType,
   AppRoute,
   ExperienceLevel,
   JobUrgency,
@@ -68,9 +77,18 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
     new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
   );
   const [attachments, setAttachments] = useState<UnifiedAttachment[]>([]);
+  const [aiProjectType, setAiProjectType] = useState<AiProjectType>('ONE_TIME');
+  const [aiDifficultyLevel, setAiDifficultyLevel] = useState<AiDifficultyLevel>('INTERMEDIATE');
+  const [aiToolsRequired, setAiToolsRequired] = useState<string[]>(
+    initialCategory === AI_CATEGORY_NAME ? ['ChatGPT', 'OpenAI API'] : [],
+  );
+  const [aiToolDraft, setAiToolDraft] = useState('');
+  const [isPremiumAiListing, setIsPremiumAiListing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
+
+  const isAiCategory = category === AI_CATEGORY_NAME;
 
   const subcategories = useMemo(() => getSubcategoriesForCategory(category), [category]);
   const activeBlueprint = useMemo(
@@ -163,14 +181,40 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
     setRequiredSkills((prev) => prev.filter((s) => s !== skill));
   };
 
+  const toggleAiTool = (tool: string) => {
+    const clean = tool.trim();
+    if (!clean) return;
+    setAiToolsRequired((prev) => {
+      if (prev.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+        return prev.filter((t) => t.toLowerCase() !== clean.toLowerCase());
+      }
+      if (prev.length >= 15) return prev;
+      return [...prev, clean];
+    });
+  };
+
+  const handleAddCustomAiTool = () => {
+    if (!aiToolDraft.trim()) return;
+    for (const part of aiToolDraft.split(',')) {
+      const clean = part.trim();
+      if (clean && !aiToolsRequired.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+        setAiToolsRequired((prev) => (prev.length < 15 ? [...prev, clean] : prev));
+      }
+    }
+    setAiToolDraft('');
+  };
+
   const econ = useMemo(
     () => calculateJobEconomics(Number(paymentPerWorker), Number(workersRequired)),
     [paymentPerWorker, workersRequired],
   );
 
+  const premiumAiFee = isAiCategory && isPremiumAiListing ? AI_REVENUE_PRICING.premiumAiListingFeeKsh : 0;
+  const totalWalletDebitWithAi = econ.totalWalletDebit + premiumAiFee;
+
   const availableKsh = account?.kshBalance ?? 0;
   const availableCredits = creditWallet?.availableCredits ?? 0;
-  const remainingAfter = availableKsh - econ.totalWalletDebit;
+  const remainingAfter = availableKsh - totalWalletDebitWithAi;
   const insufficientKsh = remainingAfter < 0;
   const insufficientCredits = availableCredits < 1;
 
@@ -190,6 +234,16 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
         .filter(Boolean);
       const mergedSkills = Array.from(new Set([...requiredSkills, ...pendingSkills])).slice(0, 15);
 
+      const mergedAiTools = Array.from(
+        new Set([
+          ...aiToolsRequired,
+          ...aiToolDraft
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ]),
+      ).slice(0, 15);
+
       const jobId = await publishJobAtomic(account.uid, {
         title,
         category,
@@ -206,6 +260,14 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
         expectedCompletionTime,
         paymentType,
         urgency,
+        ...(isAiCategory
+          ? {
+              aiProjectType,
+              aiDifficultyLevel,
+              aiToolsRequired: mergedAiTools,
+              isPremiumAiListing,
+            }
+          : {}),
         paymentPerWorker: Number(paymentPerWorker),
         workersRequired: Math.floor(Number(workersRequired)),
         deadline,
@@ -229,7 +291,7 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
         kind: 'success',
         text: asDraft
           ? 'Job saved as draft.'
-          : `Job published! ${formatKsh(econ.totalEscrow)} locked in escrow, ${formatKsh(econ.postingFee)} posting fee (2%) and 1 credit charged.`,
+          : `Job published! ${formatKsh(econ.totalEscrow)} locked in escrow, ${formatKsh(econ.postingFee)} posting fee (2%)${premiumAiFee > 0 ? `, ${formatKsh(premiumAiFee)} Premium AI Listing,` : ''} and 1 credit charged.`,
       });
       setTimeout(() => onNavigate('my-jobs'), 800);
     } catch (err) {
@@ -264,7 +326,7 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Job Category (20 Sectors)</label>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">Job Category ({CATEGORY_NAMES.length} Sectors)</label>
               <select
                 value={category}
                 onChange={(e) => handleCategoryChange(e.target.value)}
@@ -459,6 +521,116 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
             </div>
           </div>
 
+          {isAiCategory && (
+            <div className="border border-emerald-200 bg-emerald-50/40 rounded-lg p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-[#047857]" />
+                  <span className="text-xs font-semibold text-slate-900">AI & Automation Project Options</span>
+                </div>
+                <span className="text-[11px] text-slate-600">
+                  Matching AI professionals are automatically notified on publish
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">AI Project Type</label>
+                  <select
+                    value={aiProjectType}
+                    onChange={(e) => setAiProjectType(e.target.value as AiProjectType)}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    {AI_PROJECT_TYPES.map((pt) => (
+                      <option key={pt.value} value={pt.value}>
+                        {pt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">AI Difficulty Level</label>
+                  <select
+                    value={aiDifficultyLevel}
+                    onChange={(e) => setAiDifficultyLevel(e.target.value as AiDifficultyLevel)}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    {AI_EXPERIENCE_LEVELS.map((lvl) => (
+                      <option key={lvl.value} value={lvl.value}>
+                        {lvl.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-800">
+                  AI Tools Required ({aiToolsRequired.length}/15)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {AI_TOOLS_CATALOG.map((tool) => {
+                    const active = aiToolsRequired.some((t) => t.toLowerCase() === tool.toLowerCase());
+                    return (
+                      <button
+                        key={tool}
+                        type="button"
+                        onClick={() => toggleAiTool(tool)}
+                        className={`px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#047857] text-white border-[#047857]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-[#047857]'
+                        }`}
+                      >
+                        {tool}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={aiToolDraft}
+                    onChange={(e) => setAiToolDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        handleAddCustomAiTool();
+                      }
+                    }}
+                    placeholder="Add custom AI model or SDK (e.g. OpenAI Agents SDK, Whisper)"
+                    className="flex-1 h-9 px-3 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:border-[#047857]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomAiTool}
+                    className="px-3 h-9 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+                  >
+                    Add Tool
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 bg-white border border-emerald-200 rounded-lg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isPremiumAiListing}
+                  onChange={(e) => setIsPremiumAiListing(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#047857]"
+                />
+                <div className="text-xs">
+                  <span className="font-semibold text-slate-900">
+                    Premium AI Job Listing (+{formatKsh(AI_REVENUE_PRICING.premiumAiListingFeeKsh)})
+                  </span>
+                  <p className="text-slate-600 mt-0.5">
+                    Pins this job at the top of the AI & Automation Marketplace and Promoted Jobs for 14 days with instant talent alerts.
+                  </p>
+                </div>
+              </label>
+            </div>
+          )}
+
           {/* Interactive Skill Tags */}
           <div className="space-y-2 border border-slate-200 rounded-lg p-4 bg-slate-50/60">
             <div className="flex items-center justify-between gap-2">
@@ -614,9 +786,15 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
               <span className="font-sans text-slate-600">Posting fee (2%)</span>
               <span className="text-slate-900">{formatKsh(econ.postingFee)}</span>
             </div>
+            {premiumAiFee > 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-slate-600">Premium AI listing</span>
+                <span className="text-slate-900">{formatKsh(premiumAiFee)}</span>
+              </div>
+            )}
             <div className="flex justify-between pt-2 border-t border-slate-100 font-semibold">
               <span className="font-sans text-slate-900">Total wallet debit</span>
-              <span className="text-slate-900">{formatKsh(econ.totalWalletDebit)}</span>
+              <span className="text-slate-900">{formatKsh(totalWalletDebitWithAi)}</span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="font-sans text-slate-500">Posting credit</span>
@@ -644,13 +822,13 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
           </div>
 
           <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">
-            Your {formatKsh(econ.totalEscrow)} job budget will be locked in escrow when you publish this job. A {formatKsh(econ.postingFee)} posting fee and 1 credit will also be charged.
+            Your {formatKsh(econ.totalEscrow)} job budget will be locked in escrow when you publish this job. A {formatKsh(econ.postingFee)} posting fee{premiumAiFee > 0 ? `, ${formatKsh(premiumAiFee)} Premium AI Listing fee,` : ''} and 1 credit will also be charged.
           </p>
 
           {insufficientKsh && (
             <InlineNotice
               kind="error"
-              message={`Insufficient KSH balance. You need ${formatKsh(econ.totalWalletDebit)} to fund this job (${formatKsh(econ.totalEscrow)} job budget + ${formatKsh(econ.postingFee)} posting fee).`}
+              message={`Insufficient KSH balance. You need ${formatKsh(totalWalletDebitWithAi)} to fund this job (${formatKsh(econ.totalEscrow)} job budget + ${formatKsh(econ.postingFee)} posting fee${premiumAiFee > 0 ? ` + ${formatKsh(premiumAiFee)} Premium AI Listing` : ''}).`}
             />
           )}
           {insufficientCredits && (
@@ -708,13 +886,19 @@ export const CreateJobView: React.FC<{ onNavigate: (route: AppRoute) => void }> 
               <span className="font-sans text-slate-600">Posting fee (2%)</span>
               <span>{formatKsh(econ.postingFee)}</span>
             </div>
+            {premiumAiFee > 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-slate-600">Premium AI listing</span>
+                <span>{formatKsh(premiumAiFee)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="font-sans text-slate-600">Posting credit</span>
               <span>1 credit</span>
             </div>
             <div className="flex justify-between pt-2 border-t border-slate-200 font-semibold">
               <span className="font-sans text-slate-900">Total wallet debit</span>
-              <span>{formatKsh(econ.totalWalletDebit)}</span>
+              <span>{formatKsh(totalWalletDebitWithAi)}</span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="font-sans text-slate-500">Available wallet after funding</span>

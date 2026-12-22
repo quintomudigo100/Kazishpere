@@ -15,6 +15,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  AI_CATEGORY_NAME,
+  AI_REVENUE_PRICING,
+  AI_SUBCATEGORIES,
+  AI_TOOLS_CATALOG,
+  AI_VERIFICATION_BADGES,
+  AI_WORKER_SKILLS,
+} from './aiCatalog.ts';
+import {
   AD_IMPRESSIONS_PER_CREDIT,
   ADMIN_EMAIL,
   CASH_PLATFORM_FEE_RATE,
@@ -35,6 +43,15 @@ import { JOB_CATEGORIES } from './categories.ts';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
 import type {
   AdCampaign,
+  AiBadgeLevel,
+  AiCategoryRecord,
+  AiDifficultyLevel,
+  AiPortfolioItem,
+  AiProjectType,
+  AiSkillRecord,
+  AiTrainingCourse,
+  AiVerificationRecord,
+  AiWorkerProfile,
   CashTransaction,
   CreditWallet,
   Dispute,
@@ -53,6 +70,7 @@ import type {
   RevenueTransaction,
   UnifiedAttachment,
   UserAccount,
+  WorkerAiSkillRecord,
   WorkMode,
 } from './types.ts';
 
@@ -443,6 +461,10 @@ export interface PublishJobInput {
   expectedCompletionTime?: string;
   paymentType?: string;
   urgency?: JobUrgency;
+  aiProjectType?: AiProjectType;
+  aiDifficultyLevel?: AiDifficultyLevel;
+  aiToolsRequired?: string[];
+  isPremiumAiListing?: boolean;
   paymentPerWorker: number;
   workersRequired: number;
   deadline: string;
@@ -498,11 +520,65 @@ function sanitizeAttachments(attachments?: UnifiedAttachment[]): UnifiedAttachme
   });
 }
 
+async function notifyMatchingAiWorkers(jobId: string, creatorUid: string, input: PublishJobInput): Promise<void> {
+  if (input.asDraft || input.category !== AI_CATEGORY_NAME) return;
+  try {
+    const snap = await getDocs(query(collection(db, 'ai_worker_profiles'), limit(40)));
+    if (snap.empty) return;
+
+    const jobTokens = new Set(
+      [
+        ...(input.requiredSkills || []),
+        ...(input.aiToolsRequired || []),
+        input.subcategory,
+        input.title,
+      ]
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length >= 2),
+    );
+
+    const matchedWorkers = snap.docs
+      .map((d) => d.data() as AiWorkerProfile)
+      .filter((w) => w.worker_id !== creatorUid && w.availability !== 'UNAVAILABLE')
+      .map((w) => {
+        const wTokens = [...(w.ai_skills || []), ...(w.ai_tools || [])].map((t) => t.toLowerCase());
+        const overlap = wTokens.filter(
+          (wt) => jobTokens.has(wt) || Array.from(jobTokens).some((jt) => jt.includes(wt) || wt.includes(jt)),
+        ).length;
+        return { w, overlap };
+      })
+      .sort((a, b) => b.overlap - a.overlap || (b.w.rating || 0) - (a.w.rating || 0))
+      .slice(0, 15);
+
+    if (matchedWorkers.length === 0) return;
+    const ts = nowIso();
+    const batch = writeBatch(db);
+    for (const { w, overlap } of matchedWorkers) {
+      batch.set(doc(db, 'notifications', makeId('ntf')), {
+        userId: w.worker_id,
+        title: overlap > 0 ? 'Matching AI Job Posted' : 'New AI & Automation Opportunity',
+        body: `"${input.title.trim().slice(0, 90)}" in ${input.subcategory} (${roundKsh(input.paymentPerWorker).toLocaleString()} KSH/worker) matches your AI profile.`,
+        category: 'AI_JOB_MATCH',
+        read: false,
+        createdAt: ts,
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    console.warn('Could not dispatch AI worker match notifications:', err);
+  }
+}
+
 export async function publishJobAtomic(uid: string, input: PublishJobInput): Promise<string> {
   const econ = calculateJobEconomics(input.paymentPerWorker, input.workersRequired);
   if (input.paymentPerWorker <= 0 || input.workersRequired <= 0) {
     throw new Error('Payment per worker and number of workers must be greater than zero.');
   }
+
+  const isAiCategory = input.category === AI_CATEGORY_NAME;
+  const isPremiumAi = Boolean(isAiCategory && input.isPremiumAiListing);
+  const premiumListingFee = !input.asDraft && isPremiumAi ? AI_REVENUE_PRICING.premiumAiListingFeeKsh : 0;
+  const totalWalletDebitWithAi = roundKsh(new Decimal(econ.totalWalletDebit).plus(premiumListingFee));
 
   const jobId = makeId('job');
   const escrowId = makeId('esc');
@@ -523,15 +599,15 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
         if (cw.availableCredits < 1) {
           throw new Error('You need 1 credit to post a job. Please purchase credits to continue.');
         }
-        if (new Decimal(user.kshBalance).lt(econ.totalWalletDebit)) {
+        if (new Decimal(user.kshBalance).lt(totalWalletDebitWithAi)) {
           throw new Error(
-            `Insufficient KSH balance. You need KSH ${econ.totalWalletDebit.toLocaleString()} to fund this job (KSH ${econ.totalEscrow.toLocaleString()} job budget + KSH ${econ.postingFee.toLocaleString()} posting fee).`,
+            `Insufficient KSH balance. You need KSH ${totalWalletDebitWithAi.toLocaleString()} to fund this job (KSH ${econ.totalEscrow.toLocaleString()} job budget + KSH ${econ.postingFee.toLocaleString()} posting fee${premiumListingFee > 0 ? ` + KSH ${premiumListingFee.toLocaleString()} Premium AI Listing` : ''}).`,
           );
         }
 
-        const nextBalance = roundKsh(new Decimal(user.kshBalance).minus(econ.totalWalletDebit));
+        const nextBalance = roundKsh(new Decimal(user.kshBalance).minus(totalWalletDebitWithAi));
         const nextEscrow = roundKsh(new Decimal(user.jobEscrowTotal || 0).plus(econ.totalEscrow));
-        const nextSpent = roundKsh(new Decimal(user.totalSpent || 0).plus(econ.totalWalletDebit));
+        const nextSpent = roundKsh(new Decimal(user.totalSpent || 0).plus(totalWalletDebitWithAi));
 
         tx.update(userRef, {
           kshBalance: nextBalance,
@@ -632,6 +708,34 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
           createdAt: ts,
         });
 
+        if (premiumListingFee > 0) {
+          tx.set(doc(db, 'wallet_transactions', makeId('wtx')), {
+            ownerId: uid,
+            counterpartyId: 'KAZISPHERE_AI',
+            counterpartyName: 'KaziSphere AI Marketplace',
+            type: 'PREMIUM_AI_LISTING',
+            amount: premiumListingFee,
+            fee: premiumListingFee,
+            feeType: 'PREMIUM_AI_LISTING_FEE',
+            netAmount: premiumListingFee,
+            direction: 'DEBIT',
+            reference: `${refCode}_PREM`,
+            description: `Premium AI Listing upgrade for "${input.title.slice(0, 70)}"`,
+            status: 'COMPLETED',
+            createdAt: ts,
+          });
+
+          tx.set(doc(db, 'revenue_transactions', makeId('rev')), {
+            feeType: 'PREMIUM_AI_LISTING_FEE',
+            amountKsh: premiumListingFee,
+            creditsCount: 0,
+            reference: `${refCode}_PREM`,
+            sourceUserId: uid,
+            withdrawn: false,
+            createdAt: ts,
+          });
+        }
+
         tx.set(doc(db, 'explorer_records', makeId('exp')), {
           txId: refCode,
           type: 'JOB_ESCROW_FUNDED',
@@ -639,13 +743,23 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
           senderLabel: user.username,
           recipientLabel: `Job Escrow (${escrowId.slice(0, 10)})`,
           amount: econ.totalEscrow,
-          fee: econ.postingFee,
+          fee: roundKsh(new Decimal(econ.postingFee).plus(premiumListingFee)),
           feeType: 'JOB_POSTING_FEE',
           currency: 'KSH',
           status: 'FUNDED',
           createdBy: uid,
           createdAt: ts,
         });
+      }
+
+      const aiFields: Record<string, unknown> = {};
+      if (input.aiProjectType) aiFields.aiProjectType = input.aiProjectType;
+      if (input.aiDifficultyLevel) aiFields.aiDifficultyLevel = input.aiDifficultyLevel;
+      if (Array.isArray(input.aiToolsRequired) && input.aiToolsRequired.length > 0) {
+        aiFields.aiToolsRequired = input.aiToolsRequired.map((t) => t.trim()).filter(Boolean).slice(0, 15);
+      }
+      if (isAiCategory) {
+        aiFields.isPremiumAiListing = isPremiumAi;
       }
 
       tx.set(doc(db, 'jobs', jobId), {
@@ -668,6 +782,7 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
         expectedCompletionTime: (input.expectedCompletionTime || '').trim().slice(0, 60),
         paymentType: (input.paymentType || 'Fixed Escrow (Per Worker)').trim().slice(0, 80),
         urgency: input.urgency || 'STANDARD',
+        ...aiFields,
         paymentPerWorker: roundKsh(input.paymentPerWorker),
         workersRequired: Math.floor(input.workersRequired),
         acceptedCount: 0,
@@ -684,13 +799,17 @@ export async function publishJobAtomic(uid: string, input: PublishJobInput): Pro
         imageUrl: input.imageUrl || '',
         attachments: sanitizeAttachments(input.attachments),
         status: input.asDraft ? 'DRAFT' : 'PUBLISHED',
-        isPromoted: false,
-        promotionScore: 0,
-        promotionExpiry: '',
+        isPromoted: isPremiumAi,
+        promotionScore: isPremiumAi ? 100 : 0,
+        promotionExpiry: isPremiumAi ? new Date(Date.now() + 14 * 86400_000).toISOString() : '',
         createdAt: ts,
         updatedAt: ts,
       });
     });
+
+    if (!input.asDraft && isAiCategory) {
+      void notifyMatchingAiWorkers(jobId, uid, input);
+    }
     return jobId;
   } catch (err) {
     if (
@@ -2913,6 +3032,653 @@ export async function syncJobCategoriesCatalog(): Promise<number> {
     return JOB_CATEGORIES.length;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'job_categories');
+  }
+}
+
+export async function syncAiCatalogToFirestore(): Promise<{
+  categoriesSynced: number;
+  skillsSynced: number;
+}> {
+  try {
+    const ts = nowIso();
+    const batch = writeBatch(db);
+    for (const sub of AI_SUBCATEGORIES) {
+      const catRec: AiCategoryRecord = {
+        id: sub.id,
+        name: sub.name,
+        description: sub.description,
+        icon: sub.icon,
+        status: 'ACTIVE',
+        jobsList: [...sub.jobs],
+        defaultTools: [...sub.tools],
+        defaultSkills: [...sub.skills],
+        created_at: ts,
+      };
+      batch.set(doc(db, 'ai_categories', sub.id), catRec, { merge: true });
+    }
+    for (const skillName of AI_WORKER_SKILLS) {
+      const slug = skillName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '')
+        .slice(0, 48);
+      const skillId = `skill_${slug}`;
+      const matchedSub =
+        AI_SUBCATEGORIES.find((s) =>
+          [...s.skills, ...s.tools].some((item) => item.toLowerCase() === skillName.toLowerCase()),
+        ) || AI_SUBCATEGORIES[0];
+      const skillRec: AiSkillRecord = {
+        id: skillId,
+        category_id: matchedSub.id,
+        skill_name: skillName,
+        tool_name: AI_TOOLS_CATALOG.includes(skillName as (typeof AI_TOOLS_CATALOG)[number])
+          ? skillName
+          : matchedSub.tools[0] || skillName,
+      };
+      batch.set(doc(db, 'ai_skills', skillId), skillRec, { merge: true });
+    }
+    await batch.commit();
+    return {
+      categoriesSynced: AI_SUBCATEGORIES.length,
+      skillsSynced: AI_WORKER_SKILLS.length,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'ai_categories');
+  }
+}
+
+export async function saveAiWorkerProfileAtomic(
+  user: UserAccount,
+  payload: {
+    headline: string;
+    bio: string;
+    ai_skills: string[];
+    ai_tools: string[];
+    ai_experience_level: AiDifficultyLevel;
+    location: string;
+    availability: 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE';
+    hourly_rate_ksh: number;
+  },
+): Promise<AiWorkerProfile> {
+  const ts = nowIso();
+  const cleanSkills = Array.from(new Set(payload.ai_skills.map((s) => s.trim()).filter(Boolean))).slice(0, 25);
+  const cleanTools = Array.from(new Set(payload.ai_tools.map((s) => s.trim()).filter(Boolean))).slice(0, 25);
+  const profileRef = doc(db, 'ai_worker_profiles', user.uid);
+  const userRef = doc(db, 'users', user.uid);
+
+  try {
+    const [existingProfSnap, portSnap] = await Promise.all([
+      getDoc(profileRef),
+      getDocs(query(collection(db, 'ai_portfolios'), where('worker_id', '==', user.uid), limit(50))),
+    ]);
+    const existingProf = existingProfSnap.exists() ? (existingProfSnap.data() as AiWorkerProfile) : null;
+
+    const record: AiWorkerProfile = {
+      worker_id: user.uid,
+      display_name: user.fullName,
+      username: user.username,
+      headline: payload.headline.trim().slice(0, 160),
+      bio: payload.bio.trim().slice(0, 1000),
+      ai_skills: cleanSkills,
+      ai_tools: cleanTools,
+      ai_experience_level: payload.ai_experience_level,
+      badge_level: (user.aiBadgeLevel || existingProf?.badge_level || 'NONE') as AiWorkerProfile['badge_level'],
+      location: (payload.location || user.location || 'Remote (Kenya)').trim().slice(0, 100),
+      availability: payload.availability,
+      hourly_rate_ksh: Math.max(0, roundKsh(payload.hourly_rate_ksh || 0)),
+      rating: user.rating ?? existingProf?.rating ?? 5,
+      jobs_completed: user.jobsCompleted ?? existingProf?.jobs_completed ?? 0,
+      previous_ai_projects: existingProf?.previous_ai_projects ?? (user.jobsCompleted || 0),
+      portfolio_count: portSnap.size,
+      is_featured: Boolean(user.isFeaturedAiPro || existingProf?.is_featured),
+      ...(existingProf?.featured_until ? { featured_until: existingProf.featured_until } : {}),
+      updated_at: ts,
+    };
+
+    const batch = writeBatch(db);
+    batch.set(profileRef, record, { merge: true });
+    batch.update(userRef, {
+      aiExperienceLevel: payload.ai_experience_level,
+      skills: Array.from(new Set([...(user.skills || []), ...cleanSkills])).slice(0, 25),
+      location: record.location,
+      updatedAt: ts,
+    });
+
+    // Keep worker_ai_skills collection synchronized for normalized skill queries
+    for (const sk of cleanSkills.slice(0, 21)) {
+      const slug = sk.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32);
+      const recId = `wsk_${user.uid.slice(0, 16)}_${slug}`.slice(0, 80);
+      const workerSkill: WorkerAiSkillRecord = {
+        id: recId,
+        worker_id: user.uid,
+        skill_id: `skill_${slug}`,
+        skill_name: sk.slice(0, 80),
+        experience_level: payload.ai_experience_level,
+        verification_status: record.badge_level !== 'NONE' ? 'VERIFIED' : 'SELF_REPORTED',
+        updated_at: ts,
+      };
+      batch.set(doc(db, 'worker_ai_skills', recId), workerSkill, { merge: true });
+    }
+
+    await batch.commit();
+    return record;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'ai_worker_profiles');
+  }
+}
+
+export async function addAiPortfolioItem(
+  user: UserAccount,
+  payload: {
+    title: string;
+    description: string;
+    category: string;
+    completion_date: string;
+    file_url: string;
+    file_type: AiPortfolioItem['file_type'];
+    tools_used: string[];
+    external_url?: string;
+    attachment?: UnifiedAttachment;
+  },
+): Promise<AiPortfolioItem> {
+  const ts = nowIso();
+  const id = makeId('aip');
+  const resolvedFileUrl = (payload.attachment?.fileUrl || payload.file_url || payload.external_url || '').trim().slice(0, 2000);
+  if (!resolvedFileUrl) {
+    throw new Error('Please upload a project file or provide a demo/repository URL.');
+  }
+
+  const item: AiPortfolioItem = {
+    id,
+    worker_id: user.uid,
+    worker_name: user.fullName,
+    title: payload.title.trim().slice(0, 140),
+    description: payload.description.trim().slice(0, 2000),
+    category: payload.category.trim().slice(0, 80),
+    completion_date: (payload.completion_date || ts.slice(0, 10)).slice(0, 40),
+    file_url: resolvedFileUrl,
+    file_type: payload.file_type,
+    tools_used: Array.from(new Set(payload.tools_used.map((t) => t.trim()).filter(Boolean))).slice(0, 15),
+    ...(payload.external_url?.trim() ? { external_url: payload.external_url.trim().slice(0, 1000) } : {}),
+    ...(payload.attachment ? { attachment: sanitizeAttachments([payload.attachment])[0] } : {}),
+    created_at: ts,
+  };
+
+  try {
+    await setDoc(doc(db, 'ai_portfolios', id), item);
+    const profRef = doc(db, 'ai_worker_profiles', user.uid);
+    const profSnap = await getDoc(profRef);
+    if (profSnap.exists()) {
+      await updateDoc(profRef, {
+        portfolio_count: increment(1),
+        updated_at: ts,
+      });
+    }
+    return item;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'ai_portfolios');
+  }
+}
+
+export async function deleteAiPortfolioItem(userUid: string, itemId: string): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'ai_portfolios', itemId));
+    const profRef = doc(db, 'ai_worker_profiles', userUid);
+    const profSnap = await getDoc(profRef);
+    if (profSnap.exists()) {
+      const curCount = Number((profSnap.data() as AiWorkerProfile).portfolio_count || 0);
+      batch.update(profRef, {
+        portfolio_count: Math.max(0, curCount - 1),
+        updated_at: nowIso(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `ai_portfolios/${itemId}`);
+  }
+}
+
+export async function submitAiVerificationAtomic(
+  user: UserAccount,
+  badgeLevel: AiBadgeLevel,
+  testScore: number,
+): Promise<AiVerificationRecord> {
+  const badgeSpec = AI_VERIFICATION_BADGES[badgeLevel];
+  const feeKsh = badgeSpec.feeKsh;
+  const ts = nowIso();
+  const verId = makeId('aiver');
+  const refCode = verId.toUpperCase();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', user.uid);
+      const profRef = doc(db, 'ai_worker_profiles', user.uid);
+      const [userSnap, profSnap] = await Promise.all([tx.get(userRef), tx.get(profRef)]);
+      if (!userSnap.exists()) throw new Error('User account not found.');
+      const uData = userSnap.data() as UserAccount;
+
+      if (feeKsh > 0 && new Decimal(uData.kshBalance).lt(feeKsh)) {
+        throw new Error(`Insufficient wallet balance. ${badgeSpec.label} verification costs KSH ${feeKsh.toLocaleString()}.`);
+      }
+
+      if (feeKsh > 0) {
+        tx.update(userRef, {
+          kshBalance: roundKsh(new Decimal(uData.kshBalance).minus(feeKsh)),
+          totalSpent: roundKsh(new Decimal(uData.totalSpent || 0).plus(feeKsh)),
+          aiBadgeLevel: badgeLevel,
+          updatedAt: ts,
+        });
+
+        tx.set(doc(db, 'wallet_transactions', makeId('wtx')), {
+          ownerId: user.uid,
+          counterpartyId: 'KAZISPHERE_AI',
+          counterpartyName: 'KaziSphere AI Certification',
+          type: 'AI_CERTIFICATION_FEE',
+          amount: feeKsh,
+          fee: feeKsh,
+          feeType: 'AI_CERTIFICATION_FEE',
+          netAmount: feeKsh,
+          direction: 'DEBIT',
+          reference: refCode,
+          description: `${badgeSpec.label} certification assessment (${testScore}%)`,
+          status: 'COMPLETED',
+          createdAt: ts,
+        });
+
+        tx.set(doc(db, 'revenue_transactions', makeId('rev')), {
+          feeType: 'AI_CERTIFICATION_FEE',
+          amountKsh: feeKsh,
+          creditsCount: 0,
+          reference: refCode,
+          sourceUserId: user.uid,
+          withdrawn: false,
+          createdAt: ts,
+        });
+
+        tx.set(doc(db, 'explorer_records', makeId('exp')), {
+          txId: refCode,
+          type: 'AI_CERTIFICATION_FEE',
+          reference: refCode,
+          senderLabel: uData.username,
+          recipientLabel: 'KaziSphere AI Certification',
+          amount: feeKsh,
+          fee: feeKsh,
+          feeType: 'AI_CERTIFICATION_FEE',
+          currency: 'KSH',
+          status: 'COMPLETED',
+          createdBy: user.uid,
+          createdAt: ts,
+        });
+      } else {
+        tx.update(userRef, {
+          aiBadgeLevel: badgeLevel,
+          updatedAt: ts,
+        });
+      }
+
+      const verRec: AiVerificationRecord = {
+        id: verId,
+        worker_id: user.uid,
+        worker_name: user.fullName,
+        test_score: Math.min(100, Math.max(0, Math.round(testScore))),
+        badge_level: badgeLevel,
+        verification_date: ts,
+      };
+      tx.set(doc(db, 'ai_verifications', verId), verRec);
+
+      if (profSnap.exists()) {
+        tx.update(profRef, {
+          badge_level: badgeLevel,
+          updated_at: ts,
+        });
+      } else {
+        const starterProfile: AiWorkerProfile = {
+          worker_id: user.uid,
+          display_name: user.fullName,
+          username: user.username,
+          headline: badgeSpec.label,
+          bio: user.bio || '',
+          ai_skills: (user.skills || []).slice(0, 20),
+          ai_tools: [],
+          ai_experience_level: user.aiExperienceLevel || 'BEGINNER',
+          badge_level: badgeLevel,
+          location: user.location || 'Remote (Kenya)',
+          availability: 'AVAILABLE',
+          hourly_rate_ksh: 1000,
+          rating: user.rating ?? 5,
+          jobs_completed: user.jobsCompleted ?? 0,
+          previous_ai_projects: user.jobsCompleted ?? 0,
+          portfolio_count: 0,
+          is_featured: Boolean(user.isFeaturedAiPro),
+          updated_at: ts,
+        };
+        tx.set(profRef, starterProfile);
+      }
+
+      tx.set(doc(db, 'notifications', makeId('ntf')), {
+        userId: user.uid,
+        title: `${badgeSpec.label} Earned`,
+        body: `Congratulations! You scored ${testScore}% and earned the ${badgeSpec.label} credential on KaziSphere.`,
+        category: 'SYSTEM',
+        read: false,
+        createdAt: ts,
+      });
+    });
+
+    return {
+      id: verId,
+      worker_id: user.uid,
+      worker_name: user.fullName,
+      test_score: Math.min(100, Math.max(0, Math.round(testScore))),
+      badge_level: badgeLevel,
+      verification_date: ts,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Insufficient')) throw err;
+    handleFirestoreError(err, OperationType.WRITE, 'ai_verifications');
+  }
+}
+
+export async function purchaseFeaturedAiProAtomic(user: UserAccount): Promise<string> {
+  const feeKsh = AI_REVENUE_PRICING.featuredProFeeKsh;
+  const ts = nowIso();
+  const featuredUntil = new Date(Date.now() + AI_REVENUE_PRICING.featuredProDays * 86400_000).toISOString();
+  const refCode = makeId('aipro').toUpperCase();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', user.uid);
+      const profRef = doc(db, 'ai_worker_profiles', user.uid);
+      const [userSnap, profSnap] = await Promise.all([tx.get(userRef), tx.get(profRef)]);
+      if (!userSnap.exists()) throw new Error('Account not initialized.');
+      const uData = userSnap.data() as UserAccount;
+      if (new Decimal(uData.kshBalance).lt(feeKsh)) {
+        throw new Error(`Insufficient balance. Featured AI Professional boost costs KSH ${feeKsh.toLocaleString()}.`);
+      }
+
+      tx.update(userRef, {
+        kshBalance: roundKsh(new Decimal(uData.kshBalance).minus(feeKsh)),
+        totalSpent: roundKsh(new Decimal(uData.totalSpent || 0).plus(feeKsh)),
+        isFeaturedAiPro: true,
+        updatedAt: ts,
+      });
+
+      if (profSnap.exists()) {
+        tx.update(profRef, {
+          is_featured: true,
+          featured_until: featuredUntil,
+          updated_at: ts,
+        });
+      }
+
+      tx.set(doc(db, 'wallet_transactions', makeId('wtx')), {
+        ownerId: user.uid,
+        counterpartyId: 'KAZISPHERE_AI',
+        counterpartyName: 'KaziSphere AI Spotlight',
+        type: 'AI_PRO_PROMOTION',
+        amount: feeKsh,
+        fee: feeKsh,
+        feeType: 'AI_PRO_PROMOTION_FEE',
+        netAmount: feeKsh,
+        direction: 'DEBIT',
+        reference: refCode,
+        description: '30-day Featured AI Professional spotlight placement',
+        status: 'COMPLETED',
+        createdAt: ts,
+      });
+
+      tx.set(doc(db, 'revenue_transactions', makeId('rev')), {
+        feeType: 'AI_PRO_PROMOTION_FEE',
+        amountKsh: feeKsh,
+        creditsCount: 0,
+        reference: refCode,
+        sourceUserId: user.uid,
+        withdrawn: false,
+        createdAt: ts,
+      });
+
+      tx.set(doc(db, 'explorer_records', makeId('exp')), {
+        txId: refCode,
+        type: 'AI_PRO_PROMOTION_FEE',
+        reference: refCode,
+        senderLabel: uData.username,
+        recipientLabel: 'KaziSphere AI Spotlight',
+        amount: feeKsh,
+        fee: feeKsh,
+        feeType: 'AI_PRO_PROMOTION_FEE',
+        currency: 'KSH',
+        status: 'COMPLETED',
+        createdBy: user.uid,
+        createdAt: ts,
+      });
+    });
+    return featuredUntil;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Insufficient')) throw err;
+    handleFirestoreError(err, OperationType.WRITE, 'users');
+  }
+}
+
+export async function purchaseAiBusinessSubscriptionAtomic(user: UserAccount): Promise<void> {
+  const feeKsh = AI_REVENUE_PRICING.businessProSubKsh;
+  const ts = nowIso();
+  const refCode = makeId('aisub').toUpperCase();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', user.uid);
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) throw new Error('Account not initialized.');
+      const uData = userSnap.data() as UserAccount;
+      if (new Decimal(uData.kshBalance).lt(feeKsh)) {
+        throw new Error(`Insufficient balance. AI Business Pro costs KSH ${feeKsh.toLocaleString()}/month.`);
+      }
+
+      tx.update(userRef, {
+        kshBalance: roundKsh(new Decimal(uData.kshBalance).minus(feeKsh)),
+        totalSpent: roundKsh(new Decimal(uData.totalSpent || 0).plus(feeKsh)),
+        aiSubscriptionTier: 'PRO_BUSINESS',
+        updatedAt: ts,
+      });
+
+      tx.set(doc(db, 'wallet_transactions', makeId('wtx')), {
+        ownerId: user.uid,
+        counterpartyId: 'KAZISPHERE_AI',
+        counterpartyName: 'KaziSphere AI Business Pro',
+        type: 'AI_BUSINESS_SUBSCRIPTION',
+        amount: feeKsh,
+        fee: feeKsh,
+        feeType: 'AI_SUBSCRIPTION_FEE',
+        netAmount: feeKsh,
+        direction: 'DEBIT',
+        reference: refCode,
+        description: 'AI Business Pro monthly subscription (Priority AI talent matching)',
+        status: 'COMPLETED',
+        createdAt: ts,
+      });
+
+      tx.set(doc(db, 'revenue_transactions', makeId('rev')), {
+        feeType: 'AI_SUBSCRIPTION_FEE',
+        amountKsh: feeKsh,
+        creditsCount: 0,
+        reference: refCode,
+        sourceUserId: user.uid,
+        withdrawn: false,
+        createdAt: ts,
+      });
+
+      tx.set(doc(db, 'explorer_records', makeId('exp')), {
+        txId: refCode,
+        type: 'AI_SUBSCRIPTION_FEE',
+        reference: refCode,
+        senderLabel: uData.username,
+        recipientLabel: 'KaziSphere AI Business Pro',
+        amount: feeKsh,
+        fee: feeKsh,
+        feeType: 'AI_SUBSCRIPTION_FEE',
+        currency: 'KSH',
+        status: 'COMPLETED',
+        createdBy: user.uid,
+        createdAt: ts,
+      });
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Insufficient')) throw err;
+    handleFirestoreError(err, OperationType.WRITE, 'users');
+  }
+}
+
+export async function createAiTrainingCourse(
+  user: UserAccount,
+  payload: {
+    title: string;
+    description: string;
+    category: string;
+    tools_covered: string[];
+    price_ksh: number;
+    format: AiTrainingCourse['format'];
+  },
+): Promise<AiTrainingCourse> {
+  const id = makeId('aicrs');
+  const ts = nowIso();
+  const course: AiTrainingCourse = {
+    id,
+    instructor_id: user.uid,
+    instructor_name: user.fullName,
+    title: payload.title.trim().slice(0, 140),
+    description: payload.description.trim().slice(0, 1500),
+    category: payload.category.trim().slice(0, 80),
+    tools_covered: Array.from(new Set(payload.tools_covered.map((t) => t.trim()).filter(Boolean))).slice(0, 15),
+    price_ksh: Math.max(0, roundKsh(payload.price_ksh || 0)),
+    format: payload.format,
+    enrolled_count: 0,
+    created_at: ts,
+  };
+  try {
+    await setDoc(doc(db, 'ai_training_courses', id), course);
+    return course;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'ai_training_courses');
+  }
+}
+
+export async function enrollAiTrainingCourseAtomic(
+  student: UserAccount,
+  course: AiTrainingCourse,
+): Promise<void> {
+  if (course.instructor_id === student.uid) {
+    throw new Error('You cannot enroll in your own training course.');
+  }
+  const price = Math.max(0, roundKsh(course.price_ksh));
+  const platformFee = roundKsh(new Decimal(price).mul(0.1));
+  const instructorNet = roundKsh(new Decimal(price).minus(platformFee));
+  const ts = nowIso();
+  const refCode = makeId('aic').toUpperCase();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const studentRef = doc(db, 'users', student.uid);
+      const courseRef = doc(db, 'ai_training_courses', course.id);
+      const [studentSnap, courseSnap] = await Promise.all([tx.get(studentRef), tx.get(courseRef)]);
+      if (!studentSnap.exists() || !courseSnap.exists()) throw new Error('Account or course not found.');
+
+      const stData = studentSnap.data() as UserAccount;
+      if (price > 0 && new Decimal(stData.kshBalance).lt(price)) {
+        throw new Error(`Insufficient balance. Course enrollment costs KSH ${price.toLocaleString()}.`);
+      }
+
+      if (price > 0) {
+        tx.update(studentRef, {
+          kshBalance: roundKsh(new Decimal(stData.kshBalance).minus(price)),
+          totalSpent: roundKsh(new Decimal(stData.totalSpent || 0).plus(price)),
+          updatedAt: ts,
+        });
+
+        tx.update(doc(db, 'users', course.instructor_id), {
+          kshBalance: increment(instructorNet),
+          totalEarningsGross: increment(price),
+          totalFeesPaid: increment(platformFee),
+          totalEarningsNet: increment(instructorNet),
+          updatedAt: ts,
+        });
+
+        tx.set(doc(db, 'wallet_transactions', makeId('wtx')), {
+          ownerId: student.uid,
+          counterpartyId: course.instructor_id,
+          counterpartyName: course.instructor_name,
+          type: 'AI_TRAINING_ENROLLMENT',
+          amount: price,
+          fee: platformFee,
+          feeType: 'AI_TRAINING_FEE',
+          netAmount: price,
+          direction: 'DEBIT',
+          reference: refCode,
+          description: `Enrolled in "${course.title.slice(0, 80)}"`,
+          status: 'COMPLETED',
+          createdAt: ts,
+        });
+
+        tx.set(doc(db, 'wallet_transactions', makeId('wtx')), {
+          ownerId: course.instructor_id,
+          counterpartyId: student.uid,
+          counterpartyName: student.fullName,
+          type: 'AI_TRAINING_PAYOUT',
+          amount: price,
+          fee: platformFee,
+          feeType: 'AI_TRAINING_FEE',
+          netAmount: instructorNet,
+          direction: 'CREDIT',
+          reference: refCode,
+          description: `Training sale: "${course.title.slice(0, 75)}" (10% platform fee)`,
+          status: 'RELEASED',
+          createdAt: ts,
+        });
+
+        tx.set(doc(db, 'revenue_transactions', makeId('rev')), {
+          feeType: 'AI_TRAINING_FEE',
+          amountKsh: platformFee,
+          creditsCount: 0,
+          reference: refCode,
+          sourceUserId: student.uid,
+          withdrawn: false,
+          createdAt: ts,
+        });
+
+        tx.set(doc(db, 'explorer_records', makeId('exp')), {
+          txId: refCode,
+          type: 'AI_TRAINING_ENROLLMENT',
+          reference: refCode,
+          senderLabel: stData.username,
+          recipientLabel: course.instructor_name,
+          amount: price,
+          fee: platformFee,
+          feeType: 'AI_TRAINING_FEE',
+          currency: 'KSH',
+          status: 'COMPLETED',
+          createdBy: student.uid,
+          createdAt: ts,
+        });
+      }
+
+      tx.update(courseRef, {
+        enrolled_count: Number((courseSnap.data() as AiTrainingCourse).enrolled_count || 0) + 1,
+      });
+
+      tx.set(doc(db, 'notifications', makeId('ntf')), {
+        userId: course.instructor_id,
+        title: 'New AI Training Enrollment',
+        body: `${student.fullName} enrolled in "${course.title}"${price > 0 ? ` (+KSH ${instructorNet.toLocaleString()} net)` : ''}.`,
+        category: 'SYSTEM',
+        read: false,
+        createdAt: ts,
+      });
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('Insufficient') || err.message.includes('own training'))) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, 'ai_training_courses');
   }
 }
 

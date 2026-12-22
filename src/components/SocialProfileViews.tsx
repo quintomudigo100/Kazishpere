@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext.tsx';
+import { AI_VERIFICATION_BADGES } from '../lib/aiCatalog.ts';
 import { formatDateTime, formatKsh, KENYAN_LOCATIONS } from '../lib/constants.ts';
 import { db } from '../lib/firebase.ts';
 import { markNotificationRead, sendPrivateMessage, updateUserProfile } from '../lib/ledger.ts';
@@ -188,7 +189,10 @@ export const NotificationsView: React.FC = () => {
           {items.map((n) => (
             <div key={n.id} className={`p-4 flex items-start justify-between gap-4 ${n.read ? 'opacity-70' : ''}`}>
               <div>
-                <p className="text-sm font-semibold text-slate-900">{n.title}</p>
+                <p className="text-sm font-semibold text-slate-900">
+                  {n.category === 'AI_JOB_MATCH' ? 'AI Match · ' : ''}
+                  {n.title}
+                </p>
                 <p className="text-xs text-slate-600 mt-0.5">{n.body}</p>
                 <p className="text-[11px] font-mono text-slate-400 mt-1">{formatDateTime(n.createdAt)}</p>
               </div>
@@ -247,7 +251,7 @@ export const ProfileView: React.FC = () => {
     <div className="space-y-6">
       <SectionHeader
         title="Profile & Statistics"
-        description={`@${account?.username} · ${isApprovedProvider ? 'Approved Funding Provider' : account?.email}`}
+        description={`@${account?.username} · ${isApprovedProvider ? 'Approved Funding Provider' : account?.email}${account?.aiBadgeLevel && account.aiBadgeLevel !== 'NONE' ? ` · ${AI_VERIFICATION_BADGES[account.aiBadgeLevel].label}` : ''}`}
       />
       {saved && <InlineNotice kind="success" message={saved} onDismiss={() => setSaved('')} />}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

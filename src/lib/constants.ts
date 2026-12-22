@@ -28,6 +28,7 @@ export const AD_IMPRESSIONS_PER_CREDIT = 25; // 1000 / 40
 // Generated visual assets (exact Phase 1 paths)
 export const PLATFORM_IMAGES = {
   heroWorkspace: '/src/assets/images/hero_kenya_workspace_1797753924800.jpg',
+  aiAutomation: '/src/assets/images/job_ai_automation_1797923894376.jpg',
   webDesign: '/src/assets/images/job_web_design_1797753923708.jpg',
   audioStudio: '/src/assets/images/job_audio_production_1797753922473.jpg',
   logistics: '/src/assets/images/job_logistics_nairobi_1797753924590.jpg',
@@ -146,6 +147,17 @@ export function formatDateTime(iso?: string): string {
 
 export function getCategoryImage(category: string, workMode: string, subcategory = ''): string {
   const lower = `${category} ${subcategory}`.toLowerCase();
+  if (
+    lower.includes('ai & automation') ||
+    lower.includes('ai agent') ||
+    lower.includes('ai chatbot') ||
+    lower.includes('ai automation') ||
+    lower.includes('ai software') ||
+    lower.includes('ai data') ||
+    lower.includes('ai consulting')
+  ) {
+    return PLATFORM_IMAGES.aiAutomation;
+  }
   if (
     lower.includes('voice') ||
     lower.includes('music') ||

@@ -40,6 +40,10 @@
         "location": { "type": "string", "maxLength": 100 },
         "portfolioUrl": { "type": "string", "maxLength": 300 },
         "photoUrl": { "type": "string", "maxLength": 500 },
+        "aiExperienceLevel": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "EXPERT"] },
+        "aiBadgeLevel": { "type": "string", "enum": ["NONE", "BEGINNER_VERIFIED", "PROFESSIONAL_VERIFIED", "EXPERT_VERIFIED", "AGENT_BUILDER_VERIFIED"] },
+        "isFeaturedAiPro": { "type": "boolean" },
+        "aiSubscriptionTier": { "type": "string", "enum": ["FREE", "PRO_BUSINESS"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -117,6 +121,10 @@
         "expectedCompletionTime": { "type": "string", "maxLength": 60 },
         "paymentType": { "type": "string", "maxLength": 80 },
         "urgency": { "type": "string", "enum": ["STANDARD", "URGENT", "IMMEDIATE"] },
+        "aiProjectType": { "type": "string", "enum": ["ONE_TIME", "FREELANCE_CONTRACT", "MONTHLY_SERVICE", "LONG_TERM", "INTERNSHIP", "AI_CONSULTING"] },
+        "aiDifficultyLevel": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "EXPERT"] },
+        "aiToolsRequired": { "type": "array" },
+        "isPremiumAiListing": { "type": "boolean" },
         "paymentPerWorker": { "type": "number" },
         "workersRequired": { "type": "number" },
         "acceptedCount": { "type": "number" },
@@ -442,7 +450,7 @@
       "description": "Admin-only platform revenue ledger record (append-only by authenticated workflows, readable strictly by admin).",
       "type": "object",
       "properties": {
-        "feeType": { "type": "string", "enum": ["JOB_POSTING_FEE", "JOB_COMPLETION_FEE", "WALLET_TRANSFER_FEE", "FUNDING_PLATFORM_FEE", "PROVIDER_APPLICATION_FEE", "CREDIT_SALES", "AD_REVENUE"] },
+        "feeType": { "type": "string", "enum": ["JOB_POSTING_FEE", "JOB_COMPLETION_FEE", "WALLET_TRANSFER_FEE", "FUNDING_PLATFORM_FEE", "PROVIDER_APPLICATION_FEE", "CREDIT_SALES", "AD_REVENUE", "AI_CERTIFICATION_FEE", "AI_PRO_PROMOTION_FEE", "AI_SUBSCRIPTION_FEE", "AI_TRAINING_FEE", "PREMIUM_AI_LISTING_FEE"] },
         "amountKsh": { "type": "number" },
         "creditsCount": { "type": "number" },
         "reference": { "type": "string", "maxLength": 160 },
@@ -546,6 +554,130 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "category", "subcategories", "defaultWorkMode", "defaultLocationType", "updatedAt"]
+    },
+    "AiCategory": {
+      "title": "AiCategory",
+      "description": "AI & Automation marketplace subcategory catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "icon": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "jobsList": { "type": "array" },
+        "defaultTools": { "type": "array" },
+        "defaultSkills": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "icon", "status", "created_at"]
+    },
+    "AiSkill": {
+      "title": "AiSkill",
+      "description": "AI skill and tool taxonomy record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "category_id": { "type": "string", "maxLength": 128 },
+        "skill_name": { "type": "string", "maxLength": 80 },
+        "tool_name": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "category_id", "skill_name", "tool_name"]
+    },
+    "WorkerAiSkill": {
+      "title": "WorkerAiSkill",
+      "description": "Worker skill proficiency and verification link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "worker_id": { "type": "string", "maxLength": 128 },
+        "skill_id": { "type": "string", "maxLength": 128 },
+        "skill_name": { "type": "string", "maxLength": 80 },
+        "experience_level": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "EXPERT"] },
+        "verification_status": { "type": "string", "enum": ["SELF_REPORTED", "VERIFIED"] },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "worker_id", "skill_id", "skill_name", "experience_level", "verification_status", "updated_at"]
+    },
+    "AiPortfolio": {
+      "title": "AiPortfolio",
+      "description": "AI worker portfolio showcase item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "worker_id": { "type": "string", "maxLength": 128 },
+        "worker_name": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "completion_date": { "type": "string", "maxLength": 40 },
+        "file_url": { "type": "string", "maxLength": 2000 },
+        "file_type": { "type": "string", "enum": ["IMAGE", "VIDEO", "AUDIO", "PDF", "DOCUMENT", "CODE_REPO", "AI_DEMO"] },
+        "tools_used": { "type": "array" },
+        "external_url": { "type": "string", "maxLength": 1000 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "worker_id", "title", "description", "category", "completion_date", "file_url", "file_type", "tools_used", "created_at"]
+    },
+    "AiVerification": {
+      "title": "AiVerification",
+      "description": "AI worker skill verification assessment and badge record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "worker_id": { "type": "string", "maxLength": 128 },
+        "worker_name": { "type": "string", "maxLength": 120 },
+        "test_score": { "type": "number" },
+        "badge_level": { "type": "string", "enum": ["BEGINNER_VERIFIED", "PROFESSIONAL_VERIFIED", "EXPERT_VERIFIED", "AGENT_BUILDER_VERIFIED"] },
+        "verification_date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "worker_id", "test_score", "badge_level", "verification_date"]
+    },
+    "AiWorkerProfile": {
+      "title": "AiWorkerProfile",
+      "description": "Public non-PII AI & Automation worker showcase profile for matching and discovery.",
+      "type": "object",
+      "properties": {
+        "worker_id": { "type": "string", "maxLength": 128 },
+        "display_name": { "type": "string", "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 48 },
+        "headline": { "type": "string", "maxLength": 160 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "ai_skills": { "type": "array" },
+        "ai_tools": { "type": "array" },
+        "ai_experience_level": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "EXPERT"] },
+        "badge_level": { "type": "string", "enum": ["NONE", "BEGINNER_VERIFIED", "PROFESSIONAL_VERIFIED", "EXPERT_VERIFIED", "AGENT_BUILDER_VERIFIED"] },
+        "location": { "type": "string", "maxLength": 100 },
+        "availability": { "type": "string", "enum": ["AVAILABLE", "BUSY", "UNAVAILABLE"] },
+        "hourly_rate_ksh": { "type": "number" },
+        "rating": { "type": "number" },
+        "jobs_completed": { "type": "number" },
+        "previous_ai_projects": { "type": "number" },
+        "portfolio_count": { "type": "number" },
+        "is_featured": { "type": "boolean" },
+        "featured_until": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["worker_id", "display_name", "username", "ai_skills", "ai_experience_level", "badge_level", "availability", "updated_at"]
+    },
+    "AiTrainingCourse": {
+      "title": "AiTrainingCourse",
+      "description": "AI workshop, prompt engineering training, or cohort course in the AI Training Marketplace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "instructor_id": { "type": "string", "maxLength": 128 },
+        "instructor_name": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "category": { "type": "string", "maxLength": 80 },
+        "tools_covered": { "type": "array" },
+        "price_ksh": { "type": "number" },
+        "format": { "type": "string", "enum": ["LIVE_WORKSHOP", "COHORT", "SELF_PACED"] },
+        "enrolled_count": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "instructor_id", "instructor_name", "title", "description", "category", "price_ksh", "format", "enrolled_count", "created_at"]
     }
   },
   "firestore": {
@@ -557,6 +689,13 @@
     "/credit_transactions/{txId}": { "schema": { "$ref": "#/entities/CreditTransaction" }, "description": "User credit ledger history" },
     "/jobs/{jobId}": { "schema": { "$ref": "#/entities/Job" }, "description": "Published and draft marketplace jobs" },
     "/job_categories/{categoryId}": { "schema": { "$ref": "#/entities/JobCategory" }, "description": "Structured job category & subcategory taxonomy" },
+    "/ai_categories/{categoryId}": { "schema": { "$ref": "#/entities/AiCategory" }, "description": "AI & Automation marketplace subcategory catalog" },
+    "/ai_skills/{skillId}": { "schema": { "$ref": "#/entities/AiSkill" }, "description": "AI skills and tools catalog" },
+    "/worker_ai_skills/{recordId}": { "schema": { "$ref": "#/entities/WorkerAiSkill" }, "description": "Worker AI skill proficiency records" },
+    "/ai_portfolios/{portfolioId}": { "schema": { "$ref": "#/entities/AiPortfolio" }, "description": "AI worker portfolio items and demos" },
+    "/ai_verifications/{verificationId}": { "schema": { "$ref": "#/entities/AiVerification" }, "description": "Verified AI skill badges and assessment scores" },
+    "/ai_worker_profiles/{workerId}": { "schema": { "$ref": "#/entities/AiWorkerProfile" }, "description": "Public non-PII AI talent profiles for matching" },
+    "/ai_training_courses/{courseId}": { "schema": { "$ref": "#/entities/AiTrainingCourse" }, "description": "AI training workshops and courses" },
     "/job_escrows/{escrowId}": { "schema": { "$ref": "#/entities/JobEscrow" }, "description": "Job escrow pool balances" },
     "/job_escrow_allocations/{allocationId}": { "schema": { "$ref": "#/entities/JobEscrowAllocation" }, "description": "Per-worker escrow slots" },
     "/job_applications/{appId}": { "schema": { "$ref": "#/entities/JobApplication" }, "description": "Worker applications" },
